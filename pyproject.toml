@@ -4,14 +4,26 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "retrieval-bench"
-version = "0.1.0"
-description = "检索方案评估"
+version = "0.3.0"
+description = "检索评测工作台：查询集、recall/MRR、失败样例与 AI 调优建议"
 requires-python = ">=3.10"
-dependencies = []
+dependencies = ["cryptography>=42"]
 authors = [{name = "shiyi"}]
+
+[project.optional-dependencies]
+dev = ["ruff==0.17.6", "unittest-xml-reporting==3.2.0"]
+ui = ["playwright==1.49.1"]
 
 [project.scripts]
 retrieval-bench = "app.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+ignore = ["E501"]

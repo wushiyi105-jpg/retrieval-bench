@@ -1,0 +1,109 @@
+import http.client
+import json
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from urllib.parse import urlencode
+
+from app import domain, server
+from app.store import Store
+from app.use_cases import RunUseCase
+
+
+class WebFlowTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(Path(self.tmp.name) / "web.db")
+        server.STORE = self.store
+        server.USE_CASE = RunUseCase(self.store)
+        self.httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(timeout=2)
+        self.tmp.cleanup()
+
+    def request(self, method, path, body=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.request(method, path, body=body, headers=headers or {})
+        response = conn.getresponse()
+        data = response.read().decode("utf-8")
+        result = (response.status, dict(response.getheaders()), data)
+        conn.close()
+        return result
+
+    def post(self, path, values):
+        body = urlencode(values)
+        return self.request("POST", path, body, {"Content-Type": "application/x-www-form-urlencoded"})
+
+    def create_record(self):
+        status, headers, _ = self.post(
+            "/app/runs/create",
+            {
+                "dataset": "support-faq-v1",
+                "queries": "q1 | 退款多久到账 | a,b\nq2 | 发票怎么开 | c\nq3 | 改地址 | d",
+                "retrieved": "q1 | b,zzz\nq2 | c\nq3 | d",
+            },
+        )
+        self.assertEqual(status, 303)
+        return headers["Location"].rsplit("/", 1)[-1]
+
+    def test_health_and_landing(self):
+        status, headers, body = self.request("GET", "/api/health")
+        self.assertEqual(status, 200)
+        self.assertIn("application/json", headers["Content-Type"])
+        self.assertEqual(json.loads(body)["status"], "ok")
+        status, _, body = self.request("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn("Retrieval Bench", body)
+
+    def test_create_detail_export_and_local_judge(self):
+        rid = self.create_record()
+        status, _, body = self.request("GET", f"/app/runs/{rid}")
+        self.assertEqual(status, 200)
+        self.assertIn("support-faq-v1", body)
+        self.assertIn("逐查询结果", body)
+        status, headers, _ = self.post(f"/app/runs/{rid}/ai/judge", {})
+        self.assertEqual(status, 303)
+        self.assertIn("/app/ai/runs/", headers["Location"])
+        status, _, body = self.request("GET", headers["Location"])
+        self.assertEqual(status, 200)
+        self.assertIn("判断", body)
+        status, headers, body = self.request("GET", f"/app/runs/{rid}/export")
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertEqual(data["product"], domain.TITLE)
+        self.assertEqual(data["record"]["id"], rid)
+        self.assertEqual(data["boundary"]["real_model_sent"], False)
+
+    def test_new_settings_and_help_pages(self):
+        for path, text in [("/app/runs/new", "新建评测"), ("/app/settings/ai", "模型设置"), ("/help", "帮助与数据说明")]:
+            status, _, body = self.request("GET", path)
+            self.assertEqual(status, 200, path)
+            self.assertIn(text, body)
+
+    def test_settings_save_and_reject_invalid_url(self):
+        status, headers, _ = self.post(
+            "/app/settings/ai",
+            {"mode": "local", "base_url": "https://api.example/v1", "model_name": "m", "timeout_seconds": "5"},
+        )
+        self.assertEqual(status, 303)
+        self.assertIn("/app/settings/ai", headers["Location"])
+        status, _, _ = self.post(
+            "/app/settings/ai",
+            {"mode": "local", "base_url": "ftp://bad", "model_name": "m", "timeout_seconds": "5"},
+        )
+        self.assertEqual(status, 400)
+
+    def test_missing_record_is_404(self):
+        status, _, _ = self.request("GET", "/app/runs/ffffffffffff")
+        self.assertEqual(status, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()
