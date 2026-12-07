@@ -537,6 +537,7 @@ class Store:
         latency_ms: int,
         input_tokens: int,
         output_tokens: int,
+        input_data: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         conn = self._conn()
         try:
@@ -560,7 +561,7 @@ class Store:
                     run_id,
                     claimed["record_id"],
                     claimed["capability"],
-                    json.dumps(claimed["payload"], ensure_ascii=False),
+                    json.dumps(input_data if input_data is not None else claimed["payload"], ensure_ascii=False),
                     json.dumps(output, ensure_ascii=False),
                     model,
                     max(0, latency_ms),

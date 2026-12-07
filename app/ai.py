@@ -213,7 +213,14 @@ def preview(
             output = _local_observe(item)
         else:
             output = domain.local_output(capability, item["result"])
-        run = store.save_run(item["id"], capability, payload, output, provider="local", model="local")
+        run = store.save_run(
+            item["id"],
+            capability,
+            {"user_input": payload, "record": domain.snapshot(item["result"])},
+            output,
+            provider="local",
+            model="local",
+        )
         return {"kind": "run", "run": run}
     messages = _messages(capability, item, payload)
     request = _request(messages, ctx)
@@ -274,6 +281,12 @@ def confirm(
                 timeout=float(request["timeout"]),
             )
         output = parse_output(claimed["capability"], result.content)
+        input_data = {
+            "payload": claimed["payload"],
+            "request": request,
+            "step": int(claimed["step"]),
+            "tool_history": claimed["tool_history"],
+        }
         if claimed["capability"] != "observe":
             run = store.finish_pending(
                 claimed,
@@ -282,6 +295,7 @@ def confirm(
                 latency_ms=result.latency_ms,
                 input_tokens=result.input_tokens,
                 output_tokens=result.output_tokens,
+                input_data=input_data,
             )
             return {"kind": "run", "run": run}
         tool = output["action"]
@@ -303,6 +317,7 @@ def confirm(
                 latency_ms=result.latency_ms,
                 input_tokens=result.input_tokens,
                 output_tokens=result.output_tokens,
+                input_data=input_data,
             )
             return {"kind": "run", "run": run}
         if len(history) >= 4:
