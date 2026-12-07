@@ -210,10 +210,6 @@ def main() -> None:
         if status != 303:
             raise AssertionError("observe first step failed")
         pending_two = location.rsplit("/", 1)[-1]
-        status, location, _ = post(port, f"/app/ai/pending/{pending_two}/confirm", {"record_id": run_id})
-        if status != 303:
-            raise AssertionError("observe second step failed")
-        pending_three = location.rsplit("/", 1)[-1]
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
@@ -227,6 +223,10 @@ def main() -> None:
             capture(page, base, f"/app/runs/{run_id}", "07-run-detail-768.png", out, 768, manifest)
             capture(page, base, "/app/settings/ai", "08-settings-1280.png", out, 1280, manifest)
             capture(page, base, f"/app/ai/pending/{pending_two}", "09-pending-step-1280.png", out, 1280, manifest)
+            status, location, _ = post(port, f"/app/ai/pending/{pending_two}/confirm", {"record_id": run_id})
+            if status != 303:
+                raise AssertionError("observe second step failed")
+            pending_three = location.rsplit("/", 1)[-1]
             capture(page, base, f"/app/ai/pending/{pending_three}", "10-pending-step-390.png", out, 390, manifest)
             status, location, _ = post(port, f"/app/ai/pending/{pending_three}/confirm", {"record_id": run_id})
             if status != 303:

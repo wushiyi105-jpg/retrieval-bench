@@ -102,8 +102,8 @@ def landing() -> str:
 <p>Retrieval Bench 把 support-faq 的查询集、检索结果和失败样例放在一张工作台：程序计算 recall 与 MRR，助手解释指标、判断是否可用，并生成下一轮调优方案。</p>
 <div><a class="cta" href="/app">进入工作台 <span aria-hidden="true">→</span></a><a class="cta" style="background:#fff;color:var(--ink);border:1px solid var(--line)" href="/app/runs/new">跑一组查询</a></div>
 <p class="small muted" style="margin-top:14px">无需登录 · 本地 SQLite · AI 可选自带 Key</p></div>
-<aside class="signal-art" aria-label="召回评测示意"><div class="stamp">BENCH / support-faq-v1 · 12 queries</div><div class="big">recall 0.833<br>MRR 0.792</div>
-<div class="signal-line"><strong>命中查询</strong><span>10 / 12</span></div><div class="signal-line"><strong>失败样例</strong><span>2 条 · 缺失 d7、d11</span></div><div class="signal-line"><strong>下一轮</strong><span>补同义词 + 复核 top-k</span></div><div class="signal-line"><strong>导出</strong><span>JSON · 可回访</span></div></aside></section>
+<aside class="signal-art" aria-label="召回评测示意"><div class="stamp">DEMO / support-faq-v1 · 3 queries</div><div class="big">recall 0.500<br>MRR 0.667</div>
+<div class="signal-line"><strong>命中查询</strong><span>2 / 3</span></div><div class="signal-line"><strong>失败样例</strong><span>2 条 · 缺失 d1、d4</span></div><div class="signal-line"><strong>下一轮</strong><span>补 d1、d4 + 复核同义词</span></div><div class="signal-line"><strong>导出</strong><span>JSON · 可回访</span></div></aside></section>
 <section class="landing-section grid grid-3">
 <div class="feature"><b>先算，再解释</b><p class="small muted">recall、MRR、precision 和命中率由纯函数计算；模型只解释和提出建议，不改写指标。</p></div>
 <div class="feature"><b>失败样例能回指</b><p class="small muted">每条失败保留 qid、查询、相关文档、检索结果和缺失项；解释必须引用这些 qid。</p></div>
