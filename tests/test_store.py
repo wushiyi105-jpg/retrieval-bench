@@ -125,11 +125,13 @@ class StoreMigrationTest(unittest.TestCase):
         try:
             version = migrations.schema_version(check)
             columns = {row[1] for row in check.execute("PRAGMA table_info(records)").fetchall()}
+            pending_columns = {row[1] for row in check.execute("PRAGMA table_info(ai_pending)").fetchall()}
         finally:
             check.close()
         self.assertEqual(version, migrations.LATEST)
         self.assertIn("version", columns)
         self.assertIn("updated_at", columns)
+        self.assertTrue({"run_id", "previous_pending_id", "next_pending_id"} <= pending_columns)
         self.assertEqual(store.get("old1")["version"], 0)
         tmp.cleanup()
 

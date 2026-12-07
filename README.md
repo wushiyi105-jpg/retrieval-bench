@@ -71,6 +71,7 @@ uv run python -m app.cli settings
 
 - 默认 `local` 模式，不联网，四项能力使用确定性规则。
 - 切到 `byok` 后，判断/解释/生成先生成待确认请求；观察每一步都单独确认。
+- 观察步骤的完成态与下一步 pending 在同一 `BEGIN IMMEDIATE` 中提交；进程中断、重复或并发确认会沿持久链接恢复，不重复发送模型。
 - 待确认请求绑定记录版本、评测快照、配置代际、Key 指纹和发送消息摘要；确认前任一变化都会作废。
 - Key 使用 AES-GCM 加密保存，密钥文件默认在数据库同目录 `.retrieval-bench.key`，可用 `RETRIEVAL_BENCH_SECRET_KEY` 覆盖（32 字节 base64 或 hex）。
 - 模型端点禁止重定向，响应上限 1 MiB，超时、HTTP 错误、空响应、非 JSON、缺 `choices` 都会显式失败。
@@ -81,7 +82,7 @@ uv run python -m app.cli settings
 ```
 app/domain.py       纯领域：校验、指标、状态、检查项、工具注册表
 app/store.py        SQLite 记录、设置、待确认、AI 运行、原子 claim
-app/migrations.py   v1→v3 版本化迁移
+app/migrations.py   v1→v4 版本化迁移
 app/security.py     BYOK AES-GCM 存储
 app/model.py        OpenAI 兼容最小客户端
 app/ports.py        RetrievalStorePort / ModelGatewayPort
@@ -110,4 +111,4 @@ CI 覆盖 lint、Python 3.10/3.12 JUnit、wheel 安装和 Playwright 浏览器�
 - 合成模型测试只证明协议与业务集成，不证明真实模型效果。
 - 页面为单进程 SQLite 工作台，不是高并发生产服务。
 
-当前版本 `0.3.0`，作者：shiyi · GitHub [@wushiyi105-jpg](https://github.com/wushiyi105-jpg) · 18384198104。
+当前版本 `0.3.1`，作者：shiyi · GitHub [@wushiyi105-jpg](https://github.com/wushiyi105-jpg) · 18384198104。

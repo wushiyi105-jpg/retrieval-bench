@@ -20,7 +20,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-from app import server
+from app import __version__, server
 from app.store import Store
 from app.use_cases import RunUseCase
 
@@ -210,6 +210,18 @@ def main() -> None:
         if status != 303:
             raise AssertionError("observe first step failed")
         pending_two = location.rsplit("/", 1)[-1]
+        calls_after_first = SyntheticModel.calls
+        status, location, _ = post(port, f"/app/ai/pending/{pending_one}/confirm", {"record_id": run_id})
+        if status != 303 or location != f"/app/ai/pending/{pending_two}":
+            raise AssertionError("completed step did not recover to the same next pending")
+        if SyntheticModel.calls != calls_after_first:
+            raise AssertionError("recovering a completed step sent another model request")
+        recovery = {
+            "from_pending": pending_one,
+            "to_pending": pending_two,
+            "model_calls_before": calls_after_first,
+            "model_calls_after": SyntheticModel.calls,
+        }
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch()
@@ -291,11 +303,12 @@ def main() -> None:
         )
         report = {
             "product": "Retrieval Bench",
-            "version": "0.3.0",
+            "version": __version__,
             "run_id": run_id,
             "second_run_id": second_run,
             "keyboard_run_id": keyboard_run,
             "runs": runs,
+            "recovery": recovery,
             "files": manifest,
             "synthetic_model_sent": True,
             "synthetic_model_calls": SyntheticModel.calls,

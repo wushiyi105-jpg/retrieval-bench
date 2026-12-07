@@ -1,5 +1,6 @@
 import http.client
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
@@ -99,6 +100,55 @@ class WebFlowTest(unittest.TestCase):
             {"mode": "local", "base_url": "ftp://bad", "model_name": "m", "timeout_seconds": "5"},
         )
         self.assertEqual(status, 400)
+
+    def test_completed_pending_redirects_to_durable_next(self):
+        rid = self.create_record()
+        record = self.store.get(rid)
+        messages = [{"role": "user", "content": "synthetic"}]
+        first = self.store.create_pending(
+            record_id=rid,
+            capability="observe",
+            payload={},
+            messages=messages,
+            preview="first",
+            request={"model": "m", "messages": messages, "max_tokens": 1, "timeout": 1},
+            request_digest="r",
+            config_digest="c",
+            send_digest="s",
+            request_snapshot={},
+            config_snapshot={},
+            record_version=0,
+            step=0,
+        )
+        second = self.store.create_pending(
+            record_id=rid,
+            capability="observe",
+            payload={},
+            messages=messages,
+            preview="second",
+            request={"model": "m", "messages": messages, "max_tokens": 1, "timeout": 1},
+            request_digest="r",
+            config_digest="c",
+            send_digest="s2",
+            request_snapshot={},
+            config_snapshot={},
+            record_version=0,
+            step=1,
+            previous_pending_id=first["id"],
+        )
+        conn = sqlite3.connect(self.store.path)
+        try:
+            conn.execute(
+                "UPDATE ai_pending SET status='completed', next_pending_id=? WHERE id=?",
+                (second["id"], first["id"]),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+        status, headers, _ = self.request("GET", f"/app/ai/pending/{first['id']}")
+        self.assertEqual(status, 303)
+        self.assertEqual(headers["Location"], f"/app/ai/pending/{second['id']}")
+        self.assertEqual(record["id"], rid)
 
     def test_missing_record_is_404(self):
         status, _, _ = self.request("GET", "/app/runs/ffffffffffff")

@@ -282,6 +282,61 @@ class Store:
         return self.get_settings()["api_key_fingerprint"]
 
     # ---- pending confirmations ------------------------------------------
+    def _insert_pending(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        rid: str,
+        record_id: str,
+        capability: str,
+        payload: dict[str, Any],
+        messages: list[dict[str, str]],
+        preview: str,
+        request: dict[str, Any],
+        request_digest: str,
+        config_digest: str,
+        send_digest: str,
+        request_snapshot: dict[str, Any],
+        config_snapshot: dict[str, Any],
+        record_version: int,
+        step: int,
+        tool_history: list[dict[str, Any]],
+        previous_pending_id: str,
+        ttl_seconds: int,
+    ) -> None:
+        now = datetime.now(timezone.utc)
+        expires = now + timedelta(seconds=ttl_seconds)
+        conn.execute(
+            "INSERT INTO ai_pending ("
+            "id, record_id, capability, payload, messages, preview, request_json, provider, model, "
+            "status, error, created_at, expires_at, request_digest, config_digest, send_digest, "
+            "request_snapshot, config_snapshot, attempted_at, step, tool_history, record_version, "
+            "previous_pending_id, claim_token"
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, '')",
+            (
+                rid,
+                record_id,
+                capability,
+                json.dumps(payload, ensure_ascii=False),
+                json.dumps(messages, ensure_ascii=False),
+                preview,
+                json.dumps(request, ensure_ascii=False),
+                "byok",
+                request["model"],
+                now.isoformat(timespec="seconds"),
+                expires.isoformat(timespec="seconds"),
+                request_digest,
+                config_digest,
+                send_digest,
+                json.dumps(request_snapshot, ensure_ascii=False),
+                json.dumps(config_snapshot, ensure_ascii=False),
+                int(step),
+                json.dumps(tool_history, ensure_ascii=False),
+                int(record_version),
+                previous_pending_id,
+            ),
+        )
+
     def create_pending(
         self,
         *,
@@ -299,39 +354,30 @@ class Store:
         record_version: int = 0,
         step: int = 0,
         tool_history: list[dict[str, Any]] | None = None,
+        previous_pending_id: str = "",
         ttl_seconds: int = 600,
     ) -> dict[str, Any]:
         rid = uuid.uuid4().hex[:12]
-        now = datetime.now(timezone.utc)
-        expires = now + timedelta(seconds=ttl_seconds)
         with self._db() as conn:
-            conn.execute(
-                "INSERT INTO ai_pending ("
-                "id, record_id, capability, payload, messages, preview, request_json, provider, model, "
-                "status, error, created_at, expires_at, request_digest, config_digest, send_digest, "
-                "request_snapshot, config_snapshot, attempted_at, step, tool_history, record_version, claim_token"
-                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, '')",
-                (
-                    rid,
-                    record_id,
-                    capability,
-                    json.dumps(payload, ensure_ascii=False),
-                    json.dumps(messages, ensure_ascii=False),
-                    preview,
-                    json.dumps(request, ensure_ascii=False),
-                    "byok",
-                    request["model"],
-                    now.isoformat(timespec="seconds"),
-                    expires.isoformat(timespec="seconds"),
-                    request_digest,
-                    config_digest,
-                    send_digest,
-                    json.dumps(request_snapshot, ensure_ascii=False),
-                    json.dumps(config_snapshot, ensure_ascii=False),
-                    int(step),
-                    json.dumps(tool_history or [], ensure_ascii=False),
-                    int(record_version),
-                ),
+            self._insert_pending(
+                conn,
+                rid=rid,
+                record_id=record_id,
+                capability=capability,
+                payload=payload,
+                messages=messages,
+                preview=preview,
+                request=request,
+                request_digest=request_digest,
+                config_digest=config_digest,
+                send_digest=send_digest,
+                request_snapshot=request_snapshot,
+                config_snapshot=config_snapshot,
+                record_version=record_version,
+                step=step,
+                tool_history=tool_history or [],
+                previous_pending_id=previous_pending_id,
+                ttl_seconds=ttl_seconds,
             )
             conn.commit()
         return self.get_pending(rid, record_id)
@@ -571,9 +617,9 @@ class Store:
                 ),
             )
             cursor = conn.execute(
-                "UPDATE ai_pending SET status='completed', finished_at=?, claim_token='' "
+                "UPDATE ai_pending SET status='completed', finished_at=?, claim_token='', run_id=? "
                 "WHERE id=? AND status='running' AND claim_token=?",
-                (_now(), claimed["id"], claimed["claim_token"]),
+                (_now(), run_id, claimed["id"], claimed["claim_token"]),
             )
             if cursor.rowcount != 1:
                 raise ValueError("模型请求已被取消或重复确认，结果未写入")
@@ -588,25 +634,96 @@ class Store:
             raise ValueError("AI 运行写入失败")
         return run
 
-    def complete_pending(self, claimed: dict[str, Any]) -> None:
-        """Mark an intermediate observation step complete without writing a run."""
+    def finish_pending_and_create_next(
+        self,
+        claimed: dict[str, Any],
+        *,
+        next_messages: list[dict[str, str]],
+        next_preview: str,
+        next_request: dict[str, Any],
+        next_send_digest: str,
+        next_step: int,
+        next_tool_history: list[dict[str, Any]],
+        ttl_seconds: int = 600,
+    ) -> dict[str, Any]:
+        """Commit an intermediate observation step and its next confirmation together."""
+        next_id = uuid.uuid4().hex[:12]
         conn = self._conn()
         try:
             conn.execute("BEGIN IMMEDIATE")
             self._assert_claim_current(conn, claimed)
+            self._insert_pending(
+                conn,
+                rid=next_id,
+                record_id=claimed["record_id"],
+                capability=claimed["capability"],
+                payload=claimed["payload"],
+                messages=next_messages,
+                preview=next_preview,
+                request=next_request,
+                request_digest=claimed["request_digest"],
+                config_digest=claimed["config_digest"],
+                send_digest=next_send_digest,
+                request_snapshot=claimed["request_snapshot"],
+                config_snapshot=claimed["config_snapshot"],
+                record_version=int(claimed["record_version"]),
+                step=int(next_step),
+                tool_history=next_tool_history,
+                previous_pending_id=claimed["id"],
+                ttl_seconds=ttl_seconds,
+            )
             cursor = conn.execute(
-                "UPDATE ai_pending SET status='completed', finished_at=?, claim_token='' "
+                "UPDATE ai_pending SET status='completed', finished_at=?, claim_token='', next_pending_id=? "
                 "WHERE id=? AND status='running' AND claim_token=?",
-                (_now(), claimed["id"], claimed["claim_token"]),
+                (_now(), next_id, claimed["id"], claimed["claim_token"]),
             )
             if cursor.rowcount != 1:
-                raise ValueError("模型请求已被取消或重复确认")
+                raise ValueError("模型请求已被取消或重复确认，下一步未创建")
             conn.commit()
         except Exception:
             conn.rollback()
             raise
         finally:
             conn.close()
+        next_pending = self.get_pending(next_id, claimed["record_id"])
+        if not next_pending:
+            raise ValueError("下一步待确认写入失败")
+        return next_pending
+
+    def recover_confirmation(self, rid: str, record_id: str) -> dict[str, Any]:
+        """Follow durable links from a completed pending row without calling the model again."""
+        with self._db() as conn:
+            row = conn.execute(
+                "SELECT * FROM ai_pending WHERE id=? AND record_id=?", (rid, record_id)
+            ).fetchone()
+        if not row:
+            raise ValueError("待确认请求不存在")
+        current = dict(row)
+        if current["status"] != "completed":
+            raise ValueError(f"待确认请求状态为 {current['status']}，不能恢复")
+        seen: set[str] = set()
+        while True:
+            if current["id"] in seen:
+                raise ValueError("待确认恢复链存在循环")
+            seen.add(current["id"])
+            next_id = str(current.get("next_pending_id") or "")
+            run_id = str(current.get("run_id") or "")
+            if next_id:
+                next_pending = self.get_pending(next_id, record_id)
+                if not next_pending:
+                    raise ValueError("恢复链接指向的下一步不存在")
+                if next_pending["status"] == "completed":
+                    current = next_pending
+                    continue
+                if next_pending["status"] in {"pending", "running"}:
+                    return {"kind": "pending", "pending": next_pending}
+                raise ValueError(f"下一步状态为 {next_pending['status']}，不能续接")
+            if run_id:
+                run = self.get_run(run_id)
+                if not run:
+                    raise ValueError("恢复链接指向的最终运行不存在")
+                return {"kind": "run", "run": run}
+            raise ValueError("已完成的确认没有持久恢复链接")
 
     def fail_pending(self, rid: str, error: str, token: str = "") -> None:
         with self._db() as conn:

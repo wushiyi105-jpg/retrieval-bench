@@ -23,10 +23,14 @@
 
 每次只允许一个已登记工具。工具结果写入 `tool_history`，下一步 pending 绑定新的历史；最多 4 步。`finish` 产生最终 run。未登记工具在解析阶段拒绝；`query_detail` 的未知 qid 在执行阶段拒绝。
 
+中间步骤不再分两次提交：`finish_pending_and_create_next` 在单个 `BEGIN IMMEDIATE` 中校验 claim、插入下一步 pending、把当前 pending 置 `completed` 并写入 `next_pending_id`。任一步失败整笔回滚，随后只把当前 claim 标 `failed`，不会留下“当前已完成但下一步不存在”的状态。最终步骤的 pending 写 `run_id`。已完成行可沿 `next_pending_id` / `run_id` 链恢复；重复确认、旧链接、新 Store、全新进程和并发恢复都返回同一目标，不再次发送模型。配置或记录版本在模型返回后变化时，原子提交拒绝，且不创建下一步。
+
+合成模型测试覆盖两条路径：有失败时 `list_failures` → `query_detail` → `policy` → `finish`；无失败时 `list_failures` → `finish`。断言下一次请求的 `history` 确实带有上一次工具结果，未登记工具仍被拒绝。
+
 ## 已知边界
 
 - 单进程 SQLite；没有跨进程队列或分布式锁。
 - 没有登录/权限；页面上的操作者不是可信身份。
 - 没有回执签名或防篡改。
-- 观察循环的“按结果分支”由合成模型测试证明；真实模型是否遵守工具 schema 仍需实际验证。
+- 观察循环的“按结果分支”由两条合成模型测试证明；真实模型是否遵守工具 schema 仍需实际验证。
 - UI 只做了键盘焦点与响应式检查，没有完整 WCAG/读屏审计。

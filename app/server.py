@@ -126,6 +126,14 @@ class Handler(BaseHTTPRequestHandler):
             if not pair:
                 return self._send(*_html(ui.layout("未找到", ui.empty("待确认请求不存在", "可能已过期或被处理。")), 404))
             pending, record = pair
+            if pending["status"] == "completed":
+                try:
+                    recovered = store.recover_confirmation(pending["id"], record["id"])
+                except ValueError as exc:
+                    return self._send(*_html(ui.pending_page(pending, record, str(exc)), 409))
+                if recovered["kind"] == "run":
+                    return self._send(303, "text/plain; charset=utf-8", "", {"Location": f"/app/ai/runs/{recovered['run']['id']}"})
+                return self._send(303, "text/plain; charset=utf-8", "", {"Location": f"/app/ai/pending/{recovered['pending']['id']}"})
             return self._send(*_html(ui.pending_page(pending, record)))
         if path == "/app/settings/ai":
             saved = "设置已保存。" if query.get("saved", [""])[-1] else ""

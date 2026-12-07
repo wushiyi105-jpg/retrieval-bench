@@ -1,6 +1,6 @@
 # Retrieval Bench 产品说明
 
-版本：0.3.0
+版本：0.3.1
 
 ## 一句话
 
@@ -20,14 +20,15 @@ Retrieval Bench 用同一组 support-faq 查询集计算 recall/MRR，把逐查�
 - 判断：verdict、risk、confidence、findings、missing、next_action。
 - 解释：标题、正文、qid 引用、不确定性。
 - 生成：可编辑方案、逐 qid 建议、保存到备注。
-- 观察：`list_failures` / `query_detail(qid)` / `policy` / `finish` 四个登记工具；BYOK 下每一步单独预览确认，工具结果写回历史后再生成下一步。
+- 观察：`list_failures` / `query_detail(qid)` / `policy` / `finish` 四个登记工具；BYOK 下每一步单独预览确认，工具结果写回历史后再生成下一步。上一步完成与下一步 pending 在同一事务提交，中断后可沿持久链接恢复。
 
 ### 工程边界
 
-- SQLite 版本化迁移 v1→v3，旧 `records` 表可升级。
+- SQLite 版本化迁移 v1→v4，旧 `records` 表可升级。
 - BYOK AES-GCM 加密；页面只显示 Key 指纹。
 - 待确认绑定记录版本、评测快照、配置代际、Key 指纹、发送消息摘要；记录或配置变化会作废。
 - 原子 claim token、并发确认拒绝、迟到结果不写入、过期 pending、每日请求上限。
+- 观察步骤单事务提交当前完成与下一步 pending；completed 行通过 `next_pending_id` / `run_id` 幂等恢复，故障注入、重启、重复/并发恢复与配置/记录变化均有确定性测试。
 - OpenAI 兼容客户端禁止重定向、1 MiB 响应上限、明确错误。
 - 端口/适配器/用例分层；HTTP 处理器不直接依赖领域细节。
 - 多页响应式工作台，覆盖 1280/768/390/360；键盘焦点样式。

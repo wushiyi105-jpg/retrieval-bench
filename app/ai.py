@@ -250,6 +250,8 @@ def confirm(
     pending = store.get_pending(pending_id, item["id"])
     if not pending:
         raise ValueError("待确认请求不存在")
+    if pending["status"] == "completed":
+        return store.recover_confirmation(pending_id, item["id"])
     if pending["status"] != "pending":
         raise ValueError("待确认请求已处理，请刷新")
     claimed = store.claim_pending(
@@ -322,28 +324,20 @@ def confirm(
             return {"kind": "run", "run": run}
         if len(history) >= 4:
             raise AIError("观察步骤已达 4 步上限，请重新生成")
-        store.complete_pending(claimed)
         ctx = {
             "settings": claimed["settings"],
             "config_snapshot": claimed["config_snapshot"],
             "config_digest": claimed["config_digest"],
         }
         messages = _messages("observe", item, claimed["payload"], history)
-        next_pending = store.create_pending(
-            record_id=item["id"],
-            capability="observe",
-            payload=claimed["payload"],
-            messages=messages,
-            preview=_preview("observe", item, ctx, messages),
-            request=_request(messages, ctx),
-            request_digest=domain.digest(domain.snapshot(item["result"])),
-            config_digest=claimed["config_digest"],
-            send_digest=domain.digest(messages),
-            request_snapshot=domain.snapshot(item["result"]),
-            config_snapshot=claimed["config_snapshot"],
-            record_version=int(item["version"]),
-            step=int(claimed["step"]) + 1,
-            tool_history=history,
+        next_pending = store.finish_pending_and_create_next(
+            claimed,
+            next_messages=messages,
+            next_preview=_preview("observe", item, ctx, messages),
+            next_request=_request(messages, ctx),
+            next_send_digest=domain.digest(messages),
+            next_step=int(claimed["step"]) + 1,
+            next_tool_history=history,
         )
         return {"kind": "pending", "pending": next_pending, "step": int(claimed["step"]) + 1, "tool": tool}
     except Exception as exc:
