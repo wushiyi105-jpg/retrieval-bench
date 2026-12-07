@@ -165,13 +165,16 @@ class BYOKPreviewTest(AITestBase):
         self.assertEqual(self.store.get_pending(pending["id"])["status"], "completed")
         self.assertEqual(len(self.store.list_runs(self.item["id"])), 1)
 
-    def test_second_confirm_is_rejected(self):
+    def test_second_confirm_returns_same_run_without_resend(self):
         self.enable_byok()
         pending = ai.preview(self.store, self.item, "judge")["pending"]
         gateway = FakeGateway(['{"verdict":"usable","risk":"low","confidence":0.9,"findings":[],"missing":[],"next_action":"保持"}'])
-        ai.confirm(self.store, pending["id"], self.item, gateway)
-        with self.assertRaises(ValueError):
-            ai.confirm(self.store, pending["id"], self.item, gateway)
+        first = ai.confirm(self.store, pending["id"], self.item, gateway)
+        quiet = FakeGateway([])
+        second = ai.confirm(self.store, pending["id"], self.item, quiet)
+        self.assertEqual(second["kind"], "run")
+        self.assertEqual(second["run"]["id"], first["run"]["id"])
+        self.assertEqual(quiet.calls, [])
 
     def test_stale_snapshot_is_rejected_before_send(self):
         self.enable_byok()
