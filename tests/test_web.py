@@ -5,7 +5,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlparse
 
 from app import domain, server
 from app.store import Store
@@ -100,7 +100,8 @@ class WebFlowTest(unittest.TestCase):
             {"record_id": rid, "record_version": str(self.store.get(rid)["version"])},
         )
         self.assertEqual(status, 303)
-        self.assertIn("模型复核已采纳", headers["Location"])
+        message = parse_qs(urlparse(headers["Location"]).query)["msg"][0]
+        self.assertIn("模型复核已采纳", message)
         updated = self.store.get(rid)
         self.assertEqual(updated["result"]["model_review"]["generate"]["run_id"], run["id"])
         status, _, body = self.request("GET", f"/app/runs/{rid}/export")

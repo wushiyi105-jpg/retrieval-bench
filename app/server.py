@@ -5,7 +5,7 @@ import json
 import re
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 from . import ai, domain, ui
 from .store import Store
@@ -21,6 +21,11 @@ def _json(data: object, code: int = 200) -> tuple[int, str, str]:
 
 def _html(body: str, code: int = 200) -> tuple[int, str, str]:
     return code, "text/html; charset=utf-8", body
+
+
+def _msg_location(path: str, message: str) -> str:
+    """Keep redirect headers ASCII-safe; http.server headers are latin-1 only."""
+    return f"{path}?msg={quote(message)}"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -159,11 +164,11 @@ class Handler(BaseHTTPRequestHandler):
             match = re.fullmatch(r"/app/runs/([a-f0-9]{12})/tune", path)
             if match:
                 item = use_case.tune(match.group(1), form)
-                return self._send(303, "text/plain; charset=utf-8", "", {"Location": f"/app/runs/{item['id']}?msg=已生成调优建议"})
+                return self._send(303, "text/plain; charset=utf-8", "", {"Location": _msg_location(f"/app/runs/{item['id']}", "已生成调优建议")})
             match = re.fullmatch(r"/app/runs/([a-f0-9]{12})/memo", path)
             if match:
                 item = use_case.save_memo(match.group(1), form)
-                return self._send(303, "text/plain; charset=utf-8", "", {"Location": f"/app/runs/{item['id']}?msg=备注已保存"})
+                return self._send(303, "text/plain; charset=utf-8", "", {"Location": _msg_location(f"/app/runs/{item['id']}", "备注已保存")})
             match = re.fullmatch(r"/app/runs/([a-f0-9]{12})/ai/(judge|explain|generate|observe)", path)
             if match:
                 item = store.get(match.group(1))
@@ -187,7 +192,7 @@ class Handler(BaseHTTPRequestHandler):
             if match:
                 record_id = form.get("record_id", "")
                 store.cancel_pending(match.group(1), record_id)
-                return self._send(303, "text/plain; charset=utf-8", "", {"Location": f"/app/runs/{record_id}?msg=已取消待确认请求"})
+                return self._send(303, "text/plain; charset=utf-8", "", {"Location": _msg_location(f"/app/runs/{record_id}", "已取消待确认请求")})
             match = re.fullmatch(r"/app/ai/runs/([a-f0-9]{12})/adopt", path)
             if match:
                 run = store.get_run(match.group(1))
@@ -206,7 +211,7 @@ class Handler(BaseHTTPRequestHandler):
                     303,
                     "text/plain; charset=utf-8",
                     "",
-                    {"Location": f"/app/runs/{updated['id']}?msg=模型复核已采纳并写入正式记录"},
+                    {"Location": _msg_location(f"/app/runs/{updated['id']}", "模型复核已采纳并写入正式记录")},
                 )
             if path == "/app/settings/ai":
                 store.save_settings(form, api_key=form.get("api_key", ""), clear_key=bool(form.get("clear_key")))
