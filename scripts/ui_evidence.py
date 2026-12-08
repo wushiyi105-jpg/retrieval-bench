@@ -1,8 +1,9 @@
 """CI-only browser evidence for Retrieval Bench.
 
-Starts the real handler with a temporary SQLite database, creates a run, runs
-local judge/explain/generate, then drives a synthetic OpenAI-compatible model
-through a three-step observation. No real key or model is used.
+Starts the real handler with a temporary SQLite database, creates runs, asserts
+local AI is unavailable, then drives a synthetic OpenAI-compatible model through
+judge/explain/generate plus a three-step observation, adopts the outputs into the
+record, and exports the formal model review. No real key or model is used.
 """
 from __future__ import annotations
 
@@ -41,8 +42,44 @@ class SyntheticModel(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length) or b"{}")
         type(self).calls += 1
         prompt = json.loads(body["messages"][1]["content"])
+        task = prompt.get("task")
         history = prompt.get("history", [])
-        if not history:
+        if task == "judge":
+            content = json.dumps(
+                {
+                    "verdict": "needs_tuning",
+                    "risk": "medium",
+                    "confidence": 0.86,
+                    "findings": [{"qid": "q1", "finding": "q1 缺失 d1，召回未满"}],
+                    "missing": ["d1"],
+                    "next_action": "补入 d1 后重跑同一查询集",
+                },
+                ensure_ascii=False,
+            )
+        elif task == "explain":
+            content = json.dumps(
+                {
+                    "title": "失败集中在 q1 与 q3",
+                    "body": "q1 的 recall 为 0.5，q3 的 recall 为 0.5；两处都缺少相关文档，拉低了平均 recall。",
+                    "citations": ["q1", "q3"],
+                    "uncertainties": ["查询集规模较小，指标波动会被放大"],
+                },
+                ensure_ascii=False,
+            )
+        elif task == "generate":
+            content = json.dumps(
+                {
+                    "title": "下一轮召回调优方案",
+                    "body": "先补入 q1 缺失的 d1 与 q3 缺失的 d4，再复核同义词扩展和 top-k。",
+                    "suggestions": [
+                        {"qid": "q1", "suggestion": "补入 d1，并检查退款同义词"},
+                        {"qid": "q3", "suggestion": "补入 d4，并复核地址改写"},
+                    ],
+                    "editable": True,
+                },
+                ensure_ascii=False,
+            )
+        elif not history:
             content = json.dumps({"action": "list_failures", "args": {}, "reason": "先看失败样例"}, ensure_ascii=False)
         elif len(history) == 1:
             content = json.dumps(
@@ -172,24 +209,17 @@ def main() -> None:
             {
                 "mode": "local",
                 "base_url": "https://api.openai.com/v1",
-                "model_name": "local-rules",
+                "model_name": "local-metrics",
                 "timeout_seconds": "5",
                 "max_output_tokens": "256",
                 "daily_limit": "20",
             }
         )
-        runs = {}
-        for capability in ("judge", "explain", "generate"):
-            status, location, _ = post(port, f"/app/runs/{run_id}/ai/{capability}", {})
-            if status != 303:
-                raise AssertionError(f"{capability} failed")
-            runs[capability] = location.rsplit("/", 1)[-1]
-        generated = store.get_run(runs["generate"])
-        if not generated:
-            raise AssertionError("generate run missing")
-        status, _, _ = post(port, f"/app/runs/{run_id}/memo", {"memo": generated["output"]["body"]})
-        if status != 303:
-            raise AssertionError("memo save failed")
+        local_status, _, local_body = post(port, f"/app/runs/{run_id}/ai/judge", {})
+        if local_status != 400 or "模型未配置" not in local_body:
+            raise AssertionError(f"local AI was not rejected: {local_status}")
+        if store.list_runs(run_id):
+            raise AssertionError("local AI produced an official run")
 
         store.save_settings(
             {
@@ -202,6 +232,32 @@ def main() -> None:
             },
             api_key="sk-synthetic-ui",
         )
+        runs = {}
+        for capability in ("judge", "explain", "generate"):
+            status, location, _ = post(port, f"/app/runs/{run_id}/ai/{capability}", {})
+            if status != 303:
+                raise AssertionError(f"{capability} preview failed")
+            pending_id = location.rsplit("/", 1)[-1]
+            status, location, _ = post(port, f"/app/ai/pending/{pending_id}/confirm", {"record_id": run_id})
+            if status != 303:
+                raise AssertionError(f"{capability} confirm failed")
+            runs[capability] = location.rsplit("/", 1)[-1]
+        for capability in ("judge", "explain", "generate"):
+            record = store.get(run_id)
+            status, _, _ = post(
+                port,
+                f"/app/ai/runs/{runs[capability]}/adopt",
+                {"record_id": run_id, "record_version": str(record["version"])},
+            )
+            if status != 303:
+                raise AssertionError(f"{capability} adoption failed")
+        record = store.get(run_id)
+        if sorted(record["result"]["model_review"]) != ["explain", "generate", "judge"]:
+            raise AssertionError("model review pack missing capabilities")
+        status, _, _ = post(port, f"/app/runs/{run_id}/memo", {"memo": "合成模型复核已采纳；人工备注保留。"})
+        if status != 303:
+            raise AssertionError("memo save failed")
+
         status, location, _ = post(port, f"/app/runs/{run_id}/ai/observe", {})
         if status != 303:
             raise AssertionError("observe preview failed")
@@ -244,9 +300,20 @@ def main() -> None:
             if status != 303:
                 raise AssertionError("observe finish failed")
             runs["observe"] = location.rsplit("/", 1)[-1]
+            record = store.get(run_id)
+            status, _, _ = post(
+                port,
+                f"/app/ai/runs/{runs['observe']}/adopt",
+                {"record_id": run_id, "record_version": str(record["version"])},
+            )
+            if status != 303:
+                raise AssertionError("observe adoption failed")
+            record = store.get(run_id)
+            if sorted(record["result"]["model_review"]) != ["explain", "generate", "judge", "observe"]:
+                raise AssertionError("model review pack missing observe")
             capture(page, base, "/app/ai", "11-ai-audit-1280.png", out, 1280, manifest)
             capture(page, base, f"/app/ai/runs/{runs['observe']}", "12-observe-run-1280.png", out, 1280, manifest)
-            capture(page, base, f"/app/ai/runs/{runs['judge']}", "13-judge-run-1280.png", out, 1280, manifest)
+            capture(page, base, f"/app/ai/runs/{runs['generate']}", "13-generate-run-1280.png", out, 1280, manifest)
             capture(page, base, "/app/runs", "14-runs-list-1280.png", out, 1280, manifest)
             capture(page, base, "/app", "15-workbench-390.png", out, 390, manifest)
             capture(page, base, "/app/runs/new", "16-new-run-390.png", out, 390, manifest)
@@ -291,6 +358,11 @@ def main() -> None:
         exported = json.loads(data)
         if "sk-" in data.decode("utf-8", errors="ignore"):
             raise AssertionError("export leaked a key-like string")
+        review = exported["record"]["result"].get("model_review") or {}
+        if sorted(review) != ["explain", "generate", "judge", "observe"]:
+            raise AssertionError("export missing adopted model review pack")
+        if review["generate"]["run_id"] != runs["generate"]:
+            raise AssertionError("exported plan is not the adopted model run")
         manifest.append(
             {
                 "file": export.name,
@@ -299,6 +371,8 @@ def main() -> None:
                 "sha256": hashlib.sha256(data).hexdigest(),
                 "status": exported["record"]["result"]["status"],
                 "run_id": run_id,
+                "model_review": sorted(review),
+                "adopted_generate_run_id": runs["generate"],
             }
         )
         report = {
@@ -309,6 +383,9 @@ def main() -> None:
             "keyboard_run_id": keyboard_run,
             "runs": runs,
             "recovery": recovery,
+            "local_ai_status": local_status,
+            "model_review_capabilities": sorted(review),
+            "adopted_generate_run_id": runs["generate"],
             "files": manifest,
             "synthetic_model_sent": True,
             "synthetic_model_calls": SyntheticModel.calls,

@@ -141,6 +141,51 @@ class Store:
             raise ValueError("评测记录不存在")
         return updated
 
+    def adopt_model_output(self, rid: str, run_id: str, *, expected_version: int) -> dict[str, Any]:
+        """Atomically persist a validated BYOK run into the record's formal model review pack."""
+        from . import domain
+
+        conn = self._conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM records WHERE id = ? AND kind = ?", (rid, domain.KIND)).fetchone()
+            if not row:
+                raise ValueError("评测记录不存在")
+            item = _public(row)
+            if int(item["version"]) != expected_version:
+                raise ValueError("评测记录在提交前发生变化，请刷新后重试")
+            run_row = conn.execute("SELECT * FROM ai_runs WHERE id = ? AND record_id = ?", (run_id, rid)).fetchone()
+            if not run_row:
+                raise ValueError("模型运行不存在或不属于该评测")
+            run = dict(run_row)
+            try:
+                run["output"] = json.loads(run["output"])
+                run["input"] = json.loads(run["input"])
+            except (TypeError, json.JSONDecodeError) as exc:
+                raise ValueError("模型运行内容损坏") from exc
+            capability = str(run.get("capability", ""))
+            existing = (item["result"].get("model_review") or {}).get(capability) or {}
+            if existing.get("run_id") == run_id:
+                conn.commit()
+                return item
+            result = domain.adopt_model_output(item["result"], run)
+            cursor = conn.execute(
+                "UPDATE records SET result = ?, updated_at = ?, version = version + 1 WHERE id = ? AND version = ?",
+                (json.dumps(result, ensure_ascii=False), _now(), rid, expected_version),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("评测记录在提交前发生变化，请刷新后重试")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+        updated = self.get(rid)
+        if not updated:
+            raise ValueError("评测记录不存在")
+        return updated
+
     def get(self, rid: str) -> dict[str, Any] | None:
         with self._db() as conn:
             row = conn.execute("SELECT * FROM records WHERE id = ?", (rid,)).fetchone()

@@ -85,7 +85,8 @@ class DomainActionTest(unittest.TestCase):
     def test_tune_and_memo(self):
         result = build()
         tuned = domain.act({"result": result}, "tune", {})
-        self.assertEqual(tuned["stage"], "tuned")
+        self.assertEqual(tuned["stage"], "rule_draft")
+        self.assertEqual(tuned["suggestion_source"], "rules")
         self.assertTrue(tuned["suggestions"])
         annotated = domain.save_memo({"result": tuned}, {"memo": "先补 a"})
         self.assertEqual(annotated["stage"], "annotated")
@@ -99,18 +100,43 @@ class DomainActionTest(unittest.TestCase):
         self.assertNotEqual(domain.digest({"a": 1}), domain.digest({"a": 2}))
 
 
-class DomainLocalOutputTest(unittest.TestCase):
-    def test_local_outputs(self):
+class DomainModelReviewTest(unittest.TestCase):
+    def test_substantive_output_rules(self):
         result = build()
-        judge = domain.local_output("judge", result)
-        self.assertEqual(judge["verdict"], "needs_tuning")
-        self.assertEqual(judge["risk"], "medium")
-        self.assertEqual(judge["findings"][0]["qid"], "q1")
-        explain = domain.local_output("explain", result)
-        self.assertIn("q1", explain["citations"])
-        generate = domain.local_output("generate", result)
-        self.assertTrue(generate["editable"])
-        self.assertIn("q1", generate["body"])
+        self.assertFalse(domain.substantive_model_output("generate", {"title": "", "body": "", "suggestions": []}, result))
+        self.assertFalse(
+            domain.substantive_model_output(
+                "generate",
+                {"title": "t", "body": "b", "suggestions": [{"qid": "q9", "suggestion": "x"}]},
+                result,
+            )
+        )
+        self.assertTrue(
+            domain.substantive_model_output(
+                "generate",
+                {"title": "t", "body": "b", "suggestions": [{"qid": "q1", "suggestion": "补 a"}]},
+                result,
+            )
+        )
+        self.assertFalse(domain.substantive_model_output("judge", {"verdict": "usable", "risk": "low"}, result))
+
+    def test_adopt_model_output_enters_record_and_snapshot(self):
+        result = build()
+        run = {
+            "id": "run1",
+            "capability": "generate",
+            "provider": "byok",
+            "model": "synthetic",
+            "created_at": "2026-12-09T00:00:00+00:00",
+            "output": {"title": "t", "body": "b", "suggestions": [{"qid": "q1", "suggestion": "补 a"}]},
+        }
+        updated = domain.adopt_model_output(result, run)
+        self.assertEqual(updated["model_review"]["generate"]["run_id"], "run1")
+        self.assertEqual(updated["stage"], "model_reviewed")
+        self.assertIn("model_review", domain.snapshot(updated))
+        run["provider"] = "local"
+        with self.assertRaises(ValueError):
+            domain.adopt_model_output(result, run)
 
     def test_tools_and_unknown_tool(self):
         result = build()

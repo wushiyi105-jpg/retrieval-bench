@@ -27,7 +27,7 @@ def main(argv: list[str] | None = None) -> None:
     export.add_argument("record_id")
     export.add_argument("--out", default="")
     sub.add_parser("settings", help="查看模型设置（不显示 Key）")
-    sub.add_parser("ai", help="对 demo 数据运行一次本地判断")
+    sub.add_parser("ai", help="对 demo 数据运行一次判断（需在设置中配置 BYOK）")
     serve = sub.add_parser("serve", help="启动本地工作台")
     serve.add_argument("--port", type=int, default=8080)
     args = parser.parse_args(argv)
@@ -46,7 +46,11 @@ def main(argv: list[str] | None = None) -> None:
                 {"dataset": created["dataset"], "queries": "", "retrieved": ""},
                 created,
             )
-            _print(ai.preview(store, item, "judge"))
+            try:
+                _print(ai.preview(store, item, "judge"))
+            except ai.AIError as exc:
+                _print({"status": "model_unavailable", "error": str(exc)})
+                raise SystemExit(2) from exc
         return
 
     store = Store(args.db)

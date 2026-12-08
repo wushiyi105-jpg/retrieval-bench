@@ -116,20 +116,12 @@ class AITestBase(unittest.TestCase):
 
 
 class LocalAITest(AITestBase):
-    def test_local_judge_writes_run_without_pending(self):
-        outcome = ai.preview(self.store, self.item, "judge")
-        self.assertEqual(outcome["kind"], "run")
-        self.assertEqual(outcome["run"]["provider"], "local")
-        self.assertEqual(outcome["run"]["output"]["verdict"], "needs_tuning")
+    def test_local_ai_is_unavailable_and_writes_nothing(self):
+        for capability in ("judge", "explain", "generate", "observe"):
+            with self.assertRaises(ai.AIError):
+                ai.preview(self.store, self.item, capability)
         self.assertEqual(self.store.list_pending(self.item["id"]), [])
-        self.assertEqual(len(self.store.list_runs(self.item["id"])), 1)
-
-    def test_local_observe_has_branching_tool_history(self):
-        outcome = ai.preview(self.store, self.item, "observe")
-        self.assertEqual(outcome["kind"], "run")
-        steps = outcome["run"]["output"]["steps"]
-        self.assertEqual([step["tool"] for step in steps], ["list_failures", "query_detail", "policy", "finish"])
-        self.assertEqual(outcome["run"]["output"]["branch"], "failures")
+        self.assertEqual(self.store.list_runs(self.item["id"]), [])
 
     def test_local_unknown_capability_rejected(self):
         with self.assertRaises(ValueError):
@@ -440,6 +432,74 @@ class ObserveBYOKTest(AITestBase):
         self.assertEqual(self.store.get_pending(pending["id"])["status"], "failed")
 
 
+class AdoptionTest(AITestBase):
+    def test_generate_is_reviewed_and_adopted_into_record(self):
+        self.enable_byok()
+        pending = ai.preview(self.store, self.item, "generate")["pending"]
+        gateway = FakeGateway(
+            [
+                json.dumps(
+                    {
+                        "title": "下一轮调优",
+                        "body": "补入缺失文档 a，再用同一查询集回归。",
+                        "suggestions": [{"qid": "q1", "suggestion": "补入 a 并检查同义词"}],
+                        "editable": True,
+                    },
+                    ensure_ascii=False,
+                )
+            ]
+        )
+        confirmed = ai.confirm(self.store, pending["id"], self.item, gateway)
+        record = self.store.adopt_model_output(
+            self.item["id"],
+            confirmed["run"]["id"],
+            expected_version=0,
+        )
+        review = record["result"]["model_review"]["generate"]
+        self.assertEqual(review["run_id"], confirmed["run"]["id"])
+        self.assertEqual(review["output"]["suggestions"][0]["qid"], "q1")
+        self.assertEqual(record["result"]["stage"], "model_reviewed")
+        self.assertIn("模型复核", record["result"]["summary"])
+        self.assertNotEqual(
+            domain.digest(domain.snapshot(self.item["result"])),
+            domain.digest(domain.snapshot(record["result"])),
+        )
+
+    def test_adoption_is_idempotent_and_record_bound(self):
+        self.enable_byok()
+        pending = ai.preview(self.store, self.item, "judge")["pending"]
+        gateway = FakeGateway(
+            ['{"verdict":"usable","risk":"low","confidence":0.9,"findings":[],"next_action":"继续观察"}']
+        )
+        confirmed = ai.confirm(self.store, pending["id"], self.item, gateway)
+        first = self.store.adopt_model_output(
+            self.item["id"],
+            confirmed["run"]["id"],
+            expected_version=0,
+        )
+        second = self.store.adopt_model_output(
+            self.item["id"],
+            confirmed["run"]["id"],
+            expected_version=first["version"],
+        )
+        self.assertEqual(second["version"], first["version"])
+        other = self.store.save(domain.KIND, form(), domain.create(form()))
+        with self.assertRaises(ValueError):
+            self.store.adopt_model_output(other["id"], confirmed["run"]["id"], expected_version=0)
+
+    def test_local_run_cannot_be_adopted(self):
+        run = self.store.save_run(
+            self.item["id"],
+            "judge",
+            {},
+            {"verdict": "usable", "risk": "low", "findings": [], "next_action": "保持"},
+            provider="local",
+            model="local",
+        )
+        with self.assertRaises(ValueError):
+            self.store.adopt_model_output(self.item["id"], run["id"], expected_version=0)
+
+
 class ParseOutputTest(unittest.TestCase):
     def test_json_fence_is_tolerated(self):
         parsed = ai.parse_output("explain", '```json\n{"title":"t","body":"b","citations":["q1"],"uncertainties":[]}\n```')
@@ -448,6 +508,16 @@ class ParseOutputTest(unittest.TestCase):
     def test_invalid_verdict_is_rejected(self):
         with self.assertRaises(ai.AIError):
             ai.parse_output("judge", '{"verdict":"maybe","risk":"low","findings":[]}')
+
+    def test_empty_generate_output_is_rejected(self):
+        with self.assertRaises(ai.AIError):
+            ai.parse_output("generate", '{"title":"","body":"","suggestions":[],"editable":true}')
+        with self.assertRaises(ai.AIError):
+            ai.parse_output("generate", '{"title":"t","body":"b","suggestions":[{"qid":"q1","suggestion":""}]}')
+
+    def test_empty_explain_output_is_rejected(self):
+        with self.assertRaises(ai.AIError):
+            ai.parse_output("explain", '{"title":"","body":"","citations":[],"uncertainties":[]}')
 
 
 if __name__ == "__main__":

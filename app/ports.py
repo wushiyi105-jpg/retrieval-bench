@@ -17,6 +17,8 @@ class RetrievalStorePort(Protocol):
 
     def save_memo(self, rid: str, memo: str, *, expected_version: int) -> dict[str, Any]: ...
 
+    def adopt_model_output(self, rid: str, run_id: str, *, expected_version: int) -> dict[str, Any]: ...
+
 
 class ModelGatewayPort(Protocol):
     def complete(

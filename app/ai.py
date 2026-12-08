@@ -131,35 +131,45 @@ def parse_output(capability: str, text: str) -> dict[str, Any]:
             if not isinstance(item, dict):
                 raise AIError("judge.findings 项必须是对象")
             clean_findings.append({"qid": str(item.get("qid", ""))[:32], "finding": str(item.get("finding", ""))[:500]})
+        next_action = str(value.get("next_action", ""))[:800].strip()
+        if not next_action and not any(item["finding"].strip() for item in clean_findings):
+            raise AIError("judge 没有给出下一步或实质发现")
         return {
             "verdict": verdict,
             "risk": risk,
             "confidence": max(0.0, min(1.0, float(value.get("confidence") or 0))),
             "findings": clean_findings,
             "missing": [str(item)[:80] for item in (value.get("missing") or [])][:50],
-            "next_action": str(value.get("next_action", ""))[:800],
+            "next_action": next_action,
         }
     if capability == "explain":
-        return {
-            "title": str(value.get("title", ""))[:200],
-            "body": str(value.get("body", ""))[:4000],
+        clean = {
+            "title": str(value.get("title", ""))[:200].strip(),
+            "body": str(value.get("body", ""))[:4000].strip(),
             "citations": [str(item)[:32] for item in (value.get("citations") or [])][:20],
             "uncertainties": [str(item)[:500] for item in (value.get("uncertainties") or [])][:10],
         }
+        if not clean["title"] or not clean["body"]:
+            raise AIError("explain 必须包含标题和实质解释正文")
+        return clean
     if capability == "generate":
         suggestions = value.get("suggestions")
-        if not isinstance(suggestions, list):
-            raise AIError("generate.suggestions 必须是数组")
-        return {
-            "title": str(value.get("title", ""))[:200],
-            "body": str(value.get("body", ""))[:8000],
-            "suggestions": [
-                {"qid": str(item.get("qid", ""))[:32], "suggestion": str(item.get("suggestion", ""))[:500]}
-                for item in suggestions[:50]
-                if isinstance(item, dict)
-            ],
-            "editable": True,
-        }
+        if not isinstance(suggestions, list) or not suggestions:
+            raise AIError("generate.suggestions 必须是非空数组")
+        clean_suggestions = []
+        for item in suggestions[:50]:
+            if not isinstance(item, dict):
+                raise AIError("generate.suggestions 项必须是对象")
+            qid = str(item.get("qid", ""))[:32].strip()
+            suggestion = str(item.get("suggestion", ""))[:500].strip()
+            if not qid or not suggestion:
+                raise AIError("generate.suggestions 每项都必须有 qid 和实质建议")
+            clean_suggestions.append({"qid": qid, "suggestion": suggestion})
+        title = str(value.get("title", ""))[:200].strip()
+        body = str(value.get("body", ""))[:8000].strip()
+        if not title or not body:
+            raise AIError("generate 必须包含标题和实质方案正文")
+        return {"title": title, "body": body, "suggestions": clean_suggestions, "editable": True}
     if capability == "observe":
         action = str(value.get("action", ""))
         if action not in {tool["name"] for tool in domain.TOOL_SPECS}:
@@ -169,31 +179,6 @@ def parse_output(capability: str, text: str) -> dict[str, Any]:
             raise AIError("observe.args 必须是对象")
         return {"action": action, "args": args, "reason": str(value.get("reason", ""))[:800]}
     raise AIError("未知模型能力")
-
-
-def _local_observe(item: dict[str, Any]) -> dict[str, Any]:
-    result = item["result"]
-    steps: list[dict[str, Any]] = []
-    first = domain.run_tool(result, "list_failures")
-    steps.append({"tool": "list_failures", "args": {}, "result": first, "reason": "先确认失败样例数量"})
-    if first["count"]:
-        qid = first["failures"][0]["qid"]
-        detail = domain.run_tool(result, "query_detail", {"qid": qid})
-        steps.append({"tool": "query_detail", "args": {"qid": qid}, "result": detail, "reason": "读取首个失败查询的缺失项"})
-        branch = "failures"
-    else:
-        branch = "clean"
-    policy = domain.run_tool(result, "policy")
-    steps.append({"tool": "policy", "args": {}, "result": policy, "reason": "核对阈值与人工复核边界"})
-    finish = domain.run_tool(result, "finish")
-    steps.append({"tool": "finish", "args": {}, "result": finish, "reason": "已获得足够信息，结束观察"})
-    return {
-        "title": "观察结论",
-        "branch": branch,
-        "summary": f"{result.get('dataset', '')}：{first['count']} 条失败样例，已完成诊断。",
-        "steps": steps,
-        "status": result.get("status"),
-    }
 
 
 def preview(
@@ -209,19 +194,7 @@ def preview(
     payload = payload or {}
     ctx = store.config_context()
     if ctx["settings"]["mode"] == "local":
-        if capability == "observe":
-            output = _local_observe(item)
-        else:
-            output = domain.local_output(capability, item["result"])
-        run = store.save_run(
-            item["id"],
-            capability,
-            {"user_input": payload, "record": domain.snapshot(item["result"])},
-            output,
-            provider="local",
-            model="local",
-        )
-        return {"kind": "run", "run": run}
+        raise AIError("模型未配置：判断、解释、生成和观察都不可用；规则指标仍可查看")
     messages = _messages(capability, item, payload)
     request = _request(messages, ctx)
     pending = store.create_pending(

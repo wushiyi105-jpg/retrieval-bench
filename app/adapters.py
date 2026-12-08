@@ -29,6 +29,9 @@ class SqliteRetrievalStore:
     def save_memo(self, rid: str, memo: str, *, expected_version: int) -> dict[str, Any]:
         return self._store.save_memo(rid, memo, expected_version=expected_version)
 
+    def adopt_model_output(self, rid: str, run_id: str, *, expected_version: int) -> dict[str, Any]:
+        return self._store.adopt_model_output(rid, run_id, expected_version=expected_version)
+
 
 class HttpModelGateway:
     """OpenAI-compatible HTTP model adapter; only called after confirmation."""

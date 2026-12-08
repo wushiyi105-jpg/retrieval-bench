@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2 - 2026-12-09
+
+- `local` 模式只保留指标计算，不再用确定性规则生成判断、解释、方案和观察；四项 AI 入口明确提示“模型未配置”。
+- 新增正式“模型复核包”：BYOK 输出经 `parse_output` 校验后，由用户在 AI 运行详情页显式采纳，`Store.adopt_model_output` 在单事务内重核记录版本与 run 归属后写入记录并随 JSON 导出。
+- 生成输出拒绝空标题、空正文、空建议或无 qid 回指的建议；判断要求下一步或实质发现；解释要求标题和正文；观察要求工具步骤和摘要。
+- `snapshot` 纳入 `model_review`，采纳会改变请求摘要，未采纳输出不能冒充正式结果。
+- 合成 UI 证据新增 local 入口 400、judge/explain/generate 确认与采纳、观察工具链与导出复核包校验。
+
 ## 0.3.1 - 2026-12-07
 
 - 观察步骤的当前完成态与下一步 pending 改为单事务提交；schema 4 增加 `next_pending_id`、`previous_pending_id`、`run_id` 持久链接。

@@ -7,7 +7,7 @@ from typing import Any
 
 TITLE = "Retrieval Bench"
 TAGLINE = "用可重跑的查询集衡量召回与排序，把失败样例转成下一轮调整方案。"
-VERSION = "0.3.1"
+VERSION = "0.3.2"
 KIND = "retrieval_run"
 
 STATUS_LABEL = {
@@ -55,7 +55,8 @@ FIELDS = [
         "placeholder": "q1 | d2,d4\nq2 | d3",
     },
 ]
-ACTIONS = [{"value": "tune", "label": "生成调优建议"}]
+ACTIONS = [{"value": "tune", "label": "生成规则草稿（非正式方案）"}]
+MODEL_REVIEW_CAPABILITIES = ("judge", "explain", "generate", "observe")
 
 _QID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 _DOC = re.compile(r"^[^\s,|]{1,80}$")
@@ -140,6 +141,78 @@ def suggestions_for(result: dict[str, Any]) -> list[dict[str, str]]:
     else:
         suggestions.append({"qid": "*", "suggestion": "复核 top-k、同义词和知识库版本，再跑同一查询集对比"})
     return suggestions
+
+
+def _text(value: Any) -> str:
+    return str(value or "").strip()
+
+
+def substantive_model_output(capability: str, output: dict[str, Any] | None, record: dict[str, Any] | None = None) -> bool:
+    """Reject empty or non-checkable model output before it can enter a record."""
+    if not isinstance(output, dict):
+        return False
+    if capability == "judge":
+        verdict = _text(output.get("verdict"))
+        risk = _text(output.get("risk"))
+        if verdict not in {"usable", "needs_tuning", "blocked"} or risk not in {"low", "medium", "high"}:
+            return False
+        if _text(output.get("next_action")):
+            return True
+        findings = output.get("findings")
+        return isinstance(findings, list) and any(_text(item.get("finding")) for item in findings if isinstance(item, dict))
+    if capability == "explain":
+        return bool(_text(output.get("title")) and _text(output.get("body")))
+    if capability == "generate":
+        if not (_text(output.get("title")) and _text(output.get("body"))):
+            return False
+        suggestions = output.get("suggestions")
+        if not isinstance(suggestions, list) or not suggestions:
+            return False
+        known = {item.get("qid") for item in (record or {}).get("details", [])}
+        for item in suggestions:
+            if not isinstance(item, dict):
+                return False
+            qid = _text(item.get("qid"))
+            suggestion = _text(item.get("suggestion"))
+            if not suggestion or (known and qid not in known and qid != "*"):
+                return False
+        return True
+    if capability == "observe":
+        steps = output.get("steps")
+        if not isinstance(steps, list) or not steps:
+            return False
+        if not _text(output.get("summary")):
+            return False
+        return all(isinstance(step, dict) and _text(step.get("tool")) and "result" in step for step in steps)
+    return False
+
+
+def adopt_model_output(result: dict[str, Any], run: dict[str, Any]) -> dict[str, Any]:
+    """Write a reviewed, validated model run into the record as the formal model pack."""
+    if run.get("provider") != "byok":
+        raise ValueError("只有 BYOK 模型运行可以采纳为正式复核")
+    capability = str(run.get("capability", ""))
+    if capability not in MODEL_REVIEW_CAPABILITIES:
+        raise ValueError("未知模型能力，不能采纳")
+    output = run.get("output")
+    if not substantive_model_output(capability, output, result):
+        raise ValueError("模型输出没有可采纳的实质内容")
+    review = dict(result.get("model_review") or {})
+    review[capability] = {
+        "run_id": str(run.get("id", "")),
+        "model": str(run.get("model", "")),
+        "created_at": str(run.get("created_at", "")),
+        "output": output,
+    }
+    updated = dict(result)
+    updated["model_review"] = review
+    updated["stage"] = "model_reviewed"
+    aggregate = updated.get("aggregate", {})
+    updated["summary"] = (
+        f"{updated.get('dataset', '')}: 模型复核 {len(review)} 项 · "
+        f"recall={aggregate.get('recall', 0):.3f} · MRR={aggregate.get('mrr', 0):.3f}"
+    )
+    return updated
 
 
 def create(p: dict[str, Any], existing: Any = None) -> dict[str, Any]:
@@ -238,6 +311,8 @@ def create(p: dict[str, Any], existing: Any = None) -> dict[str, Any]:
         "status": status,
         "stage": "measured",
         "suggestions": [],
+        "suggestion_source": "",
+        "model_review": {},
         "memo": "",
         "summary": f"{dataset}: recall={aggregate['recall']:.3f} · mrr={aggregate['mrr']:.3f} · {aggregate['queries']} 条查询",
     }
@@ -250,8 +325,9 @@ def act(record: dict[str, Any], action: str, form: dict[str, Any]) -> dict[str, 
     del form
     result = dict(record["result"])
     result["suggestions"] = suggestions_for(result)
-    result["stage"] = "tuned"
-    result["summary"] = f"{result['dataset']}: {len(result['suggestions'])} 条调优建议"
+    result["suggestion_source"] = "rules"
+    result["stage"] = "rule_draft"
+    result["summary"] = f"{result['dataset']}: 规则草稿，不是模型正式方案"
     return result
 
 
@@ -275,55 +351,10 @@ def snapshot(result: dict[str, Any]) -> dict[str, Any]:
         "status": result.get("status"),
         "stage": result.get("stage"),
         "suggestions": result.get("suggestions", []),
+        "suggestion_source": result.get("suggestion_source", ""),
+        "model_review": result.get("model_review", {}),
         "memo": result.get("memo", ""),
     }
-
-
-def local_output(capability: str, result: dict[str, Any]) -> dict[str, Any]:
-    aggregate = result.get("aggregate", {})
-    failures = result.get("failures", [])
-    if capability == "judge":
-        if result.get("status") == "healthy":
-            verdict, risk = "usable", "low"
-        elif result.get("status") == "needs_attention":
-            verdict, risk = "needs_tuning", "medium"
-        else:
-            verdict, risk = "blocked", "high"
-        return {
-            "verdict": verdict,
-            "risk": risk,
-            "confidence": 0.8,
-            "findings": [
-                {"qid": item["qid"], "finding": f"recall={item['recall']:.3f}，缺失 {', '.join(item['missing']) or '无'}"}
-                for item in failures[:5]
-            ],
-            "missing": sorted({doc for item in failures for doc in item["missing"]}),
-            "next_action": "先补失败样例的相关文档，再重跑同一查询集",
-        }
-    if capability == "explain":
-        citations = [item["qid"] for item in failures[:5]]
-        body = (
-            f"当前 {aggregate.get('queries', 0)} 条查询的 recall 为 {aggregate.get('recall', 0):.3f}，"
-            f"MRR 为 {aggregate.get('mrr', 0):.3f}，命中查询 {aggregate.get('hit_queries', 0)} 条。"
-        )
-        if failures:
-            body += " 主要失败来自 " + "、".join(citations) + "，这些查询没有召回全部相关文档。"
-        else:
-            body += " 所有查询都已召回全部相关文档，当前查询集上没有可见失败。"
-        return {
-            "title": "指标为什么是这样",
-            "body": body,
-            "citations": citations,
-            "uncertainties": ["查询集规模较小时，recall/MRR 的波动会被放大", "没有人工相关性标注时，只能校验已给出的相关文档"],
-        }
-    if capability == "generate":
-        suggestions = suggestions_for(result)
-        lines = [f"# {result.get('dataset', '')} 调优方案", ""]
-        for item in suggestions:
-            lines.append(f"- [{item['qid']}] {item['suggestion']}")
-        lines += ["", "执行后请用同一查询集重跑，并对比 recall 与 MRR。"]
-        return {"title": "下一轮调优方案", "body": "\n".join(lines), "suggestions": suggestions, "editable": True}
-    raise ValueError("未知模型能力")
 
 
 TOOL_SPECS = [

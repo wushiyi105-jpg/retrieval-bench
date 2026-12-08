@@ -24,7 +24,7 @@ def _html(body: str, code: int = 200) -> tuple[int, str, str]:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "RetrievalBench/0.3"
+    server_version = "RetrievalBench/0.3.2"
 
     def _send(self, code: int, content_type: str, body: str, headers: dict[str, str] | None = None) -> None:
         data = body.encode("utf-8")
@@ -109,6 +109,7 @@ class Handler(BaseHTTPRequestHandler):
                     "screen_reader_tested": False,
                     "wcag_full_audit": False,
                     "real_model_sent": False,
+                    "model_reviewed": bool((item.get("result") or {}).get("model_review")),
                 },
             }
             return self._send(*_json(data))
@@ -119,7 +120,8 @@ class Handler(BaseHTTPRequestHandler):
             run = store.get_run(match.group(1))
             if not run:
                 return self._send(*_html(ui.layout("未找到", ui.empty("AI 记录不存在", "返回 AI 记录列表。")), 404))
-            return self._send(*_html(ui.run_detail(run)))
+            record = store.get(run["record_id"])
+            return self._send(*_html(ui.run_detail(run, record, query.get("msg", [""])[-1], query.get("err", [""])[-1])))
         match = re.fullmatch(r"/app/ai/pending/([a-f0-9]{12})", path)
         if match:
             pair = self._pending_record(match.group(1))
@@ -186,10 +188,30 @@ class Handler(BaseHTTPRequestHandler):
                 record_id = form.get("record_id", "")
                 store.cancel_pending(match.group(1), record_id)
                 return self._send(303, "text/plain; charset=utf-8", "", {"Location": f"/app/runs/{record_id}?msg=已取消待确认请求"})
+            match = re.fullmatch(r"/app/ai/runs/([a-f0-9]{12})/adopt", path)
+            if match:
+                run = store.get_run(match.group(1))
+                if not run:
+                    raise ValueError("AI 记录不存在")
+                item = store.get(run["record_id"])
+                if not item or item.get("kind") != domain.KIND:
+                    raise ValueError("评测记录不存在")
+                record_version = form.get("record_version") or str(item["version"])
+                updated = store.adopt_model_output(
+                    item["id"],
+                    run["id"],
+                    expected_version=int(record_version),
+                )
+                return self._send(
+                    303,
+                    "text/plain; charset=utf-8",
+                    "",
+                    {"Location": f"/app/runs/{updated['id']}?msg=模型复核已采纳并写入正式记录"},
+                )
             if path == "/app/settings/ai":
                 store.save_settings(form, api_key=form.get("api_key", ""), clear_key=bool(form.get("clear_key")))
                 return self._send(303, "text/plain; charset=utf-8", "", {"Location": "/app/settings/ai?saved=1"})
-        except ValueError as exc:
+        except (ValueError, ai.AIError) as exc:
             if path == "/app/runs/create":
                 return self._send(*_html(ui.new_page(form, str(exc)), 400))
             if path == "/app/settings/ai":

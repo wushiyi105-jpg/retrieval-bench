@@ -101,7 +101,7 @@ def landing() -> str:
 <h1>把“感觉变好了”<br>变成可重跑的指标。</h1>
 <p>Retrieval Bench 把 support-faq 的查询集、检索结果和失败样例放在一张工作台：程序计算 recall 与 MRR，助手解释指标、判断是否可用，并生成下一轮调优方案。</p>
 <div><a class="cta" href="/app">进入工作台 <span aria-hidden="true">→</span></a><a class="cta" style="background:#fff;color:var(--ink);border:1px solid var(--line)" href="/app/runs/new">跑一组查询</a></div>
-<p class="small muted" style="margin-top:14px">无需登录 · 本地 SQLite · AI 可选自带 Key</p></div>
+<p class="small muted" style="margin-top:14px">无需登录 · 本地 SQLite · 核心复核需配置 BYOK 模型</p></div>
 <aside class="signal-art" aria-label="召回评测示意"><div class="stamp">DEMO / support-faq-v1 · 3 queries</div><div class="big">recall 0.500<br>MRR 0.667</div>
 <div class="signal-line"><strong>命中查询</strong><span>2 / 3</span></div><div class="signal-line"><strong>失败样例</strong><span>2 条 · 缺失 d1、d4</span></div><div class="signal-line"><strong>下一轮</strong><span>补 d1、d4 + 复核同义词</span></div><div class="signal-line"><strong>导出</strong><span>JSON · 可回访</span></div></aside></section>
 <section class="landing-section grid grid-3">
@@ -109,7 +109,7 @@ def landing() -> str:
 <div class="feature"><b>失败样例能回指</b><p class="small muted">每条失败保留 qid、查询、相关文档、检索结果和缺失项；解释必须引用这些 qid。</p></div>
 <div class="feature"><b>方案可编辑、可导出</b><p class="small muted">生成调优方案后可以继续修改，保存到运行记录，并随完整 JSON 导出。</p></div>
 </section>
-<section class="landing-section card"><div class="grid grid-2"><div><div class="eyebrow">Four AI moves</div><h2>判断、解释、生成、观察，围绕同一组查询。</h2><p class="muted">默认本地规则运行，不联网；接入自己的模型后，预览确认才会发送请求。</p></div><div class="stack small"><div><b>判断</b> · 当前检索是否可用、风险在哪</div><div><b>解释</b> · 指标由哪些查询拉动</div><div><b>生成</b> · 下一轮可执行的调优方案</div><div><b>观察</b> · 读取失败列表、查询详情和策略，再决定下一步</div></div></div></section>'''
+<section class="landing-section card"><div class="grid grid-2"><div><div class="eyebrow">Four AI moves</div><h2>判断、解释、生成、观察，围绕同一组查询。</h2><p class="muted">默认只算指标，不用规则冒充模型；配置 BYOK 后，预览确认才发送请求，输出需你显式采纳。</p></div><div class="stack small"><div><b>判断</b> · 当前检索是否可用、风险在哪</div><div><b>解释</b> · 指标由哪些查询拉动</div><div><b>生成</b> · 下一轮可执行的调优方案</div><div><b>观察</b> · 读取失败列表、查询详情和策略，再决定下一步</div></div></div></section>'''
     return layout("检索评测工作台", body)
 
 
@@ -129,10 +129,10 @@ def workbench(items: list[dict[str, Any]], counts: dict[str, int], run_counts: d
 {_notice(message, "ok")}{_notice(error, "error")}
 <div class="stat-row"><div class="stat"><b>{counts["runs"]}</b><span>评测记录</span></div><div class="stat"><b>{counts["healthy"]}</b><span>可用</span></div><div class="stat"><b>{counts["needs_attention"]}</b><span>需调优</span></div><div class="stat"><b>{counts["critical"]}</b><span>召回不足</span></div></div>
 <div class="grid grid-2"><section><div class="card"><h2>最近评测</h2><p class="muted small">按最近更新排序。点开一条记录，查看逐查询指标、失败样例和 AI 方案。</p>{recent_html}</div>
-<div class="card" style="margin-top:16px"><h2>AI 使用</h2><p class="muted small">本地规则运行不联网；BYOK 模式必须先预览再确认，确认后才发送到你的模型端点。</p><p class="small">运行 {run_counts.get("total", 0)} 次 · 本地 {run_counts.get("local", 0)} · BYOK {run_counts.get("byok", 0)}</p><a class="small" href="/app/ai">查看 AI 记录 →</a></div></section>
+<div class="card" style="margin-top:16px"><h2>AI 使用</h2><p class="muted small">默认只算指标；四项模型能力需要配置 BYOK，未配置时明确失败。确认后才发送到你的模型端点，输出经采纳才进入正式记录。</p><p class="small">运行 {run_counts.get("total", 0)} 次 · 本地 {run_counts.get("local", 0)} · BYOK {run_counts.get("byok", 0)}</p><a class="small" href="/app/ai">查看 AI 记录 →</a></div></section>
 <aside class="stack"><div class="card dark"><div class="eyebrow" style="color:#d7f08d">Bench rule</div><h2>指标由程序算</h2><p class="small" style="color:#d5e0d0">recall、MRR、precision 和命中率来自同一份查询集；模型只能引用已算出的 qid 和缺失项，不能改写数字。</p><div class="mono" style="color:#d7f08d">recall + MRR + failure refs</div></div>
 <div class="card"><h3>导出与回访</h3><p class="small muted">每条运行可导出完整 JSON，包含查询明细、检查项、AI 输出和备注。</p></div>
-<div class="card"><h3>模型接入</h3><p class="small muted">默认本地规则；保存自己的 Base URL、模型名和 Key 后，页面只显示指纹。</p><a class="small" href="/app/settings/ai">打开模型设置 →</a></div></aside></div>'''
+<div class="card"><h3>模型接入</h3><p class="small muted">默认只算指标；保存自己的 Base URL、模型名和 Key 后，四项模型能力才可用，页面只显示指纹。</p><a class="small" href="/app/settings/ai">打开模型设置 →</a></div></aside></div>'''
     return layout("工作台", body, active="app")
 
 
@@ -212,7 +212,42 @@ def _ai_panel(item: dict[str, Any], runs: list[dict[str, Any]], pending: dict[st
         f'<li><a href="/app/ai/runs/{esc(run["id"])}">{esc(cap_label(run["capability"]))}</a> · {esc(run["provider"])} · {esc(run["created_at"][:16].replace("T", " "))}</li>'
         for run in runs[:6]
     ) or "<li class='muted small'>还没有 AI 运行。</li>"
-    return f'''<div class="card" style="margin-top:16px"><h2>AI 助手</h2><p class="small muted">先预览；BYOK 模式确认后才发送。模型只解释和提建议，指标仍由程序计算。</p>{pending_html}<div class="ai-grid">{"".join(forms)}</div><h3 style="margin-top:16px">最近 AI 运行</h3><ul class="run-list">{run_items}</ul></div>'''
+    return f'''<div class="card" style="margin-top:16px"><h2>AI 助手</h2><p class="small muted">必须先配置 BYOK 模型；未配置时四项能力明确失败，不生成规则冒充结果。模型输出需在运行详情页显式采纳后进入正式记录。</p>{pending_html}<div class="ai-grid">{"".join(forms)}</div><h3 style="margin-top:16px">最近 AI 运行</h3><ul class="run-list">{run_items}</ul></div>'''
+
+
+def _model_review_card(result: dict[str, Any]) -> str:
+    review = result.get("model_review") or {}
+    if not review:
+        return '<div class="card" style="margin-top:16px"><h2>正式模型复核</h2><div class="notice">尚未采纳任何模型输出；recall/MRR 可用，但正式判断、解释、方案和观察仍为空。</div></div>'
+    sections = []
+    for capability in domain.MODEL_REVIEW_CAPABILITIES:
+        entry = review.get(capability)
+        if not entry:
+            continue
+        output = entry.get("output") or {}
+        meta = f"{entry.get('model', '')} · {entry.get('run_id', '')} · {entry.get('created_at', '')[:16]}"
+        if capability == "judge":
+            body = (
+                f"<p><b>{esc(output.get('verdict', ''))}</b> / 风险 {esc(output.get('risk', ''))} / "
+                f"置信度 {esc(output.get('confidence', ''))}</p>"
+                f"<p class='small'>{esc(output.get('next_action', ''))}</p>"
+            )
+        elif capability == "explain":
+            body = f"<h3>{esc(output.get('title', ''))}</h3><p>{esc(output.get('body', ''))}</p>"
+        elif capability == "generate":
+            suggestions = "".join(
+                f'<li><b>{esc(item.get("qid", ""))}</b> · {esc(item.get("suggestion", ""))}</li>'
+                for item in output.get("suggestions", [])
+            )
+            body = f"<h3>{esc(output.get('title', ''))}</h3><pre>{esc(output.get('body', ''))}</pre><ul>{suggestions}</ul>"
+        else:
+            steps = output.get("steps") or []
+            body = (
+                f"<p>{esc(output.get('summary', ''))}</p>"
+                f"<p class='small muted'>工具链：{esc(' → '.join(str(step.get('tool', '')) for step in steps))}</p>"
+            )
+        sections.append(f'<div style="border-top:1px solid var(--line);padding-top:10px;margin-top:10px"><div class="eyebrow">{esc(cap_label(capability))}</div><p class="tiny mono">{esc(meta)}</p>{body}</div>')
+    return f'''<div class="card" style="margin-top:16px"><h2>正式模型复核</h2><p class="small muted">这些内容由已确认的 BYOK 模型运行产生，并已写入记录、随 JSON 导出。指标仍由程序计算。</p>{"".join(sections)}</div>'''
 
 
 def detail_page(
@@ -224,17 +259,16 @@ def detail_page(
 ) -> str:
     result = item["result"]
     aggregate = result.get("aggregate", {})
-    latest_generate = next((run for run in runs if run["capability"] == "generate"), None)
-    draft = result.get("memo") or (latest_generate["output"].get("body", "") if latest_generate else "")
     suggestions = "".join(
         f'<li><b>{esc(s["qid"])}</b> · {esc(s["suggestion"])}</li>' for s in result.get("suggestions", [])
-    ) or "<li class='muted small'>还没有生成调优建议；点击右侧“生成”。</li>"
+    ) or "<li class='muted small'>没有规则草稿。</li>"
     body = f'''<div class="page-head"><div><div class="eyebrow">Run detail / {esc(item["id"])}</div><h1>{esc(result.get("dataset", "未命名数据集"))}</h1><p class="muted">{esc(result.get("summary", ""))}</p></div><div class="page-actions">{status_badge(result.get("status", "needs_attention"))}<a class="cta" style="background:#e6eddf;color:var(--ink)" href="/app/runs">返回列表</a><a class="cta" href="/app/runs/{esc(item["id"])}/export">导出 JSON</a></div></div>
 {_notice(message, "ok")}{_notice(error, "error")}
 <div class="stat-row"><div class="stat"><b>{_metric(aggregate.get("recall"))}</b><span>Recall</span></div><div class="stat"><b>{_metric(aggregate.get("mrr"))}</b><span>MRR</span></div><div class="stat"><b>{_metric(aggregate.get("hit_rate"))}</b><span>命中查询</span></div><div class="stat"><b>{esc(aggregate.get("failures", 0))}</b><span>失败样例</span></div></div>
 <div class="detail-grid"><section><div class="card"><h2>逐查询结果</h2><p class="small muted">按 qid 对齐；缺失项来自查询集的相关文档，不由模型补造。</p><div class="table-wrap"><table><thead><tr><th>qid</th><th>查询</th><th>Recall</th><th>RR</th><th>检索结果</th><th>缺失</th></tr></thead><tbody>{_detail_table(result.get("details", []))}</tbody></table></div></div>
-<div class="card" style="margin-top:16px"><h2>调优建议</h2><ul>{suggestions}</ul></div>
-<div class="card" style="margin-top:16px"><h2>备注 / 生成方案</h2><form method="post" action="/app/runs/{esc(item["id"])}/memo"><label>可编辑后保存到运行记录<textarea name="memo" rows="8">{esc(draft)}</textarea></label><button type="submit">保存备注</button></form></div></section>
+{_model_review_card(result)}
+<div class="card" style="margin-top:16px"><h2>规则草稿（非正式方案）</h2><p class="small muted">由确定性规则生成，只供排查；不会自动写入正式模型复核，也不会被当作模型结果。</p><ul>{suggestions}</ul></div>
+<div class="card" style="margin-top:16px"><h2>人工备注</h2><form method="post" action="/app/runs/{esc(item["id"])}/memo"><label>人工补充，不替代模型复核<textarea name="memo" rows="8">{esc(result.get("memo", ""))}</textarea></label><button type="submit">保存备注</button></form></div></section>
 <aside><div class="card"><h2>检查项</h2>{_checks(result)}</div>{_ai_panel(item, runs, pending)}</aside></div>'''
     return layout("评测详情", body, active="runs")
 
@@ -251,19 +285,35 @@ def ai_page(runs: list[dict[str, Any]], counts: dict[str, int], message: str = "
     return layout("AI 记录", body, active="ai")
 
 
-def run_detail(run: dict[str, Any]) -> str:
+def run_detail(
+    run: dict[str, Any],
+    record: dict[str, Any] | None = None,
+    message: str = "",
+    error: str = "",
+) -> str:
     output = json.dumps(run["output"], ensure_ascii=False, indent=2)
     input_json = json.dumps(run["input"], ensure_ascii=False, indent=2)
+    adoption = ""
+    if record:
+        review = record["result"].get("model_review") or {}
+        adopted = (review.get(run["capability"]) or {}).get("run_id") == run["id"]
+        if adopted:
+            adoption = '<div class="notice ok">该模型运行已采纳进正式记录；导出会包含此复核包。</div>'
+        elif run["provider"] == "byok":
+            adoption = f'''<div class="card" style="margin-top:16px"><h3>采纳为正式模型复核</h3><p class="small muted">确认输出可回指 qid / 指标后，写入“{esc(record["result"].get("dataset", ""))}”记录并随 JSON 导出。</p><form method="post" action="/app/ai/runs/{esc(run["id"])}/adopt"><input type="hidden" name="record_id" value="{esc(record["id"])}"><input type="hidden" name="record_version" value="{esc(record["version"])}"><button type="submit">采纳到正式记录</button></form></div>'''
+        else:
+            adoption = '<div class="notice">本地规则运行不能采纳为正式模型复核。</div>'
     body = f'''<div class="page-head"><div><div class="eyebrow">AI run / {esc(run["id"])}</div><h1>{esc(cap_label(run["capability"]))}</h1><p class="muted">{esc(run["provider"])} · {esc(run["model"])} · {esc(run["created_at"][:16].replace("T", " "))}</p></div><a class="cta" style="background:#e6eddf;color:var(--ink)" href="/app/ai">返回 AI 记录</a></div>
+{_notice(message, "ok")}{_notice(error, "error")}{adoption}
 <div class="grid grid-2"><div class="card"><h2>输出</h2><pre>{esc(output)}</pre></div><div class="card"><h2>输入</h2><pre>{esc(input_json)}</pre><p class="small muted">Provider={esc(run["provider"])} · latency={esc(run["latency_ms"])}ms · tokens={esc(run["input_tokens"])}/{esc(run["output_tokens"])}</p></div></div>'''
     return layout("AI 运行", body, active="ai")
 
 
 def settings_page(settings: dict[str, Any], message: str = "", error: str = "") -> str:
     selected = settings.get("mode", "local")
-    body = f'''<div class="page-head"><div><div class="eyebrow">Model settings / BYOK</div><h1>模型设置</h1><p class="muted">默认本地规则；需要更强解释时接入自己的 OpenAI 兼容端点。保存不等于已验证。</p></div><a class="cta" style="background:#e6eddf;color:var(--ink)" href="/app">返回工作台</a></div>
+    body = f'''<div class="page-head"><div><div class="eyebrow">Model settings / BYOK</div><h1>模型设置</h1><p class="muted">默认只算指标；判断、解释、生成、观察需要配置自己的 OpenAI 兼容端点。保存不等于已验证。</p></div><a class="cta" style="background:#e6eddf;color:var(--ink)" href="/app">返回工作台</a></div>
 {_notice(message, "ok")}{_notice(error, "error")}<div class="grid grid-2"><div class="card"><form method="post" action="/app/settings/ai">
-<label>运行模式<select name="mode"><option value="local"{" selected" if selected == "local" else ""}>本地规则（不联网）</option><option value="byok"{" selected" if selected == "byok" else ""}>BYOK（自带 Key）</option></select></label>
+<label>运行模式<select name="mode"><option value="local"{" selected" if selected == "local" else ""}>仅指标（不联网，模型不可用）</option><option value="byok"{" selected" if selected == "byok" else ""}>BYOK（自带 Key）</option></select></label>
 <label>API Base URL<input name="base_url" value="{esc(settings.get("base_url", ""))}" placeholder="https://api.openai.com/v1"></label>
 <label>模型名<input name="model_name" value="{esc(settings.get("model_name", ""))}" placeholder="gpt-4o-mini"></label>
 <label>API Key<input type="password" name="api_key" placeholder="{'已保存，留空则保留' if settings.get('api_key_saved') else 'sk-...'}" autocomplete="new-password"></label>

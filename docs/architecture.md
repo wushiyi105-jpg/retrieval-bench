@@ -6,7 +6,9 @@
 - `store.py`：SQLite 持久化。记录、设置、AI 运行、待确认、原子 claim、版本条件更新。
 - `ports.py` / `adapters.py`：存储与模型网关端口，SQLite/HTTP 适配器。
 - `use_cases.py`：创建、调优、保存备注，供 HTTP 与后续入口复用。
-- `ai.py`：能力编排。local 立即产出；BYOK 先生成 pending，确认后才调用模型。
+- `ai.py`：能力编排。`local` 只保留指标，四项 AI 能力明确不可用；BYOK 先生成 pending，确认后才调用模型。
+- `domain.py` 的 `substantive_model_output` / `adopt_model_output`：校验非空、可回指 qid 的模型输出，并生成正式模型复核包。
+- `store.adopt_model_output`：`BEGIN IMMEDIATE` 中重核记录版本与 run 归属，把已校验输出写入 `record.result.model_review`。
 - `ui.py` / `server.py`：页面与路由。
 - `cli.py`：演示、查看、导出、启动。
 
@@ -18,6 +20,15 @@
 4. 状态从 `pending` 条件更新为 `running`，生成不可预测的 claim token。
 5. 模型返回后，`_assert_claim_current` 再校验 claim token、配置摘要、记录版本。
 6. 成功写 `ai_runs`，pending 置 `completed`；失败只对仍属于本次 claim 的 running 行写 `failed`；被替代写 `superseded`。
+
+## 正式模型复核包
+
+模型 run 完成后仍只是审计记录。用户在 AI 运行详情页点击“采纳到正式记录”时，`adopt_model_output` 在同一事务中校验：记录存在、版本未变、run 属于该记录、provider 为 `byok`、能力合法、输出非空且可回指现有 qid。校验通过后写入：
+
+- `record.result.model_review[capability]`：run ID、模型、时间和完整输出；
+- `record.result.stage = model_reviewed`、摘要和 `snapshot` 摘要变化。
+
+空标题、空正文、空建议、全空判断、无工具步骤的观察，以及 local run 都不能采纳。导出 JSON 同时包含记录、全部 AI run 和模型复核包。
 
 ## 观察循环
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "retrieval-bench"
-version = "0.3.1"
+version = "0.3.2"
 description = "检索评测工作台：查询集、recall/MRR、失败样例与 AI 调优建议"
 requires-python = ">=3.10"
 dependencies = ["cryptography>=42"]

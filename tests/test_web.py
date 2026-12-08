@@ -63,24 +63,49 @@ class WebFlowTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertIn("Retrieval Bench", body)
 
-    def test_create_detail_export_and_local_judge(self):
+    def test_create_detail_export_and_local_ai_is_unavailable(self):
         rid = self.create_record()
         status, _, body = self.request("GET", f"/app/runs/{rid}")
         self.assertEqual(status, 200)
         self.assertIn("support-faq-v1", body)
         self.assertIn("逐查询结果", body)
-        status, headers, _ = self.post(f"/app/runs/{rid}/ai/judge", {})
-        self.assertEqual(status, 303)
-        self.assertIn("/app/ai/runs/", headers["Location"])
-        status, _, body = self.request("GET", headers["Location"])
-        self.assertEqual(status, 200)
-        self.assertIn("判断", body)
-        status, headers, body = self.request("GET", f"/app/runs/{rid}/export")
+        status, _, body = self.post(f"/app/runs/{rid}/ai/judge", {})
+        self.assertEqual(status, 400)
+        self.assertIn("模型未配置", body)
+        status, _, body = self.request("GET", f"/app/runs/{rid}/export")
         self.assertEqual(status, 200)
         data = json.loads(body)
         self.assertEqual(data["product"], domain.TITLE)
         self.assertEqual(data["record"]["id"], rid)
         self.assertEqual(data["boundary"]["real_model_sent"], False)
+        self.assertFalse(data["boundary"]["model_reviewed"])
+
+    def test_adopt_model_run_into_record(self):
+        rid = self.create_record()
+        run = self.store.save_run(
+            rid,
+            "generate",
+            {"synthetic": True},
+            {
+                "title": "下一轮调优",
+                "body": "补入 a 后回归同一查询集。",
+                "suggestions": [{"qid": "q1", "suggestion": "补入 a"}],
+                "editable": True,
+            },
+            provider="byok",
+            model="synthetic-model",
+        )
+        status, headers, _ = self.post(
+            f"/app/ai/runs/{run['id']}/adopt",
+            {"record_id": rid, "record_version": str(self.store.get(rid)["version"])},
+        )
+        self.assertEqual(status, 303)
+        self.assertIn("模型复核已采纳", headers["Location"])
+        updated = self.store.get(rid)
+        self.assertEqual(updated["result"]["model_review"]["generate"]["run_id"], run["id"])
+        status, _, body = self.request("GET", f"/app/runs/{rid}/export")
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["boundary"]["model_reviewed"])
 
     def test_new_settings_and_help_pages(self):
         for path, text in [("/app/runs/new", "新建评测"), ("/app/settings/ai", "模型设置"), ("/help", "帮助与数据说明")]:

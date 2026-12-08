@@ -59,7 +59,8 @@ class UseCaseTest(unittest.TestCase):
         item = use_case.create(form())
         self.assertEqual(item["result"]["status"], "healthy")
         tuned = use_case.tune(item["id"], {})
-        self.assertEqual(tuned["result"]["stage"], "tuned")
+        self.assertEqual(tuned["result"]["stage"], "rule_draft")
+        self.assertEqual(tuned["result"]["suggestion_source"], "rules")
         memo = use_case.save_memo(item["id"], {"memo": "keep"})
         self.assertEqual(memo["result"]["memo"], "keep")
         with self.assertRaises(ValueError):
