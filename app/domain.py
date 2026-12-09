@@ -7,7 +7,7 @@ from typing import Any
 
 TITLE = "Retrieval Bench"
 TAGLINE = "用可重跑的查询集衡量召回与排序，把失败样例转成下一轮调整方案。"
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 KIND = "retrieval_run"
 
 STATUS_LABEL = {

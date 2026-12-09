@@ -77,7 +77,10 @@ class WebFlowTest(unittest.TestCase):
         data = json.loads(body)
         self.assertEqual(data["product"], domain.TITLE)
         self.assertEqual(data["record"]["id"], rid)
-        self.assertEqual(data["boundary"]["real_model_sent"], False)
+        self.assertEqual(data["boundary"]["model_request"]["state"], "no_request")
+        self.assertEqual(data["boundary"]["model_request"]["request_sent"], "no")
+        self.assertEqual(data["boundary"]["model_request"]["response_received"], "no")
+        self.assertNotIn("real_model_sent", data["boundary"])
         self.assertFalse(data["boundary"]["model_reviewed"])
 
     def test_adopt_model_run_into_record(self):
@@ -106,7 +109,9 @@ class WebFlowTest(unittest.TestCase):
         self.assertEqual(updated["result"]["model_review"]["generate"]["run_id"], run["id"])
         status, _, body = self.request("GET", f"/app/runs/{rid}/export")
         self.assertEqual(status, 200)
-        self.assertTrue(json.loads(body)["boundary"]["model_reviewed"])
+        data = json.loads(body)
+        self.assertTrue(data["boundary"]["model_reviewed"])
+        self.assertEqual(data["boundary"]["model_request"]["state"], "unknown")
 
     def test_new_settings_and_help_pages(self):
         for path, text in [("/app/runs/new", "新建评测"), ("/app/settings/ai", "模型设置"), ("/help", "帮助与数据说明")]:

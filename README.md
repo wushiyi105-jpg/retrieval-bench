@@ -16,7 +16,7 @@ Retrieval Bench 是一个本地优先的检索评测工作台：录入 `qid | �
   - 观察：按工具结果逐步选择 `list_failures`、`query_detail`、`policy` 或 `finish`。
 - 模型复核包：四项能力的校验输出在运行详情页显式采纳后写入记录，包含 run ID、模型和输出；未采纳不进入正式记录。
 - BYOK：OpenAI 兼容端点；预览页确认后才发送。Key 服务端加密，页面只显示指纹。
-- 可回访：每条运行可导出完整 JSON，包含记录、AI 运行和边界声明。
+- 可回访：每条运行可导出完整 JSON，包含记录、AI 运行、已采纳模型复核包和从持久记录派生的模型请求事实。
 
 ## 快速开始
 
@@ -77,6 +77,8 @@ uv run python -m app.cli settings
 - 待确认请求绑定记录版本、评测快照、配置代际、Key 指纹和发送消息摘要；确认前任一变化都会作废。
 - Key 使用 AES-GCM 加密保存，密钥文件默认在数据库同目录 `.retrieval-bench.key`，可用 `RETRIEVAL_BENCH_SECRET_KEY` 覆盖（32 字节 base64 或 hex）。
 - 模型端点禁止重定向，响应上限 1 MiB，超时、HTTP 错误、空响应、非 JSON、缺 `choices` 都会显式失败。
+- 导出中的 `boundary.model_request` 只从持久 run/pending 事实派生：没有请求、已收到 HTTP 响应、请求已发但响应未确认、无法确定分别表示；HTTP 200 后输出校验失败仍算已收到响应。提供方身份固定为 `unknown`，不能用 localhost 或当前设置倒推。
+- 端点快照只保存 `scheme://host[:port]`，不导出 Key、认证头、userinfo、path、query 或 fragment；旧记录的未知事实不会被当前设置重写。
 - 每日 BYOK 请求次数可配置上限，按 UTC 日期计数。
 
 ## 架构
@@ -84,9 +86,10 @@ uv run python -m app.cli settings
 ```
 app/domain.py       纯领域：校验、指标、状态、检查项、工具注册表
 app/store.py        SQLite 记录、设置、待确认、AI 运行、原子 claim
-app/migrations.py   v1→v4 版本化迁移
+app/migrations.py   v1→v5 版本化迁移
 app/security.py     BYOK AES-GCM 存储
-app/model.py        OpenAI 兼容最小客户端
+app/model.py        OpenAI 兼容最小客户端与收发事实
+app/provenance.py   模型请求事实归一化、端点脱敏与导出摘要
 app/ports.py        RetrievalStorePort / ModelGatewayPort
 app/adapters.py     SQLite 与 HTTP 适配器
 app/use_cases.py    创建、调优、保存备注用例
@@ -113,4 +116,4 @@ CI 覆盖 lint、Python 3.10/3.12 JUnit、wheel 安装和 Playwright 浏览器�
 - 合成模型测试只证明协议与业务集成，不证明真实模型效果。
 - 页面为单进程 SQLite 工作台，不是高并发生产服务。
 
-当前版本 `0.3.2`，作者：shiyi · GitHub [@wushiyi105-jpg](https://github.com/wushiyi105-jpg) · 18384198104。
+当前版本 `0.3.3`，作者：shiyi · GitHub [@wushiyi105-jpg](https://github.com/wushiyi105-jpg) · 18384198104。

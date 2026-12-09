@@ -363,6 +363,16 @@ def main() -> None:
             raise AssertionError("export missing adopted model review pack")
         if review["generate"]["run_id"] != runs["generate"]:
             raise AssertionError("exported plan is not the adopted model run")
+        model_request = exported["boundary"].get("model_request") or {}
+        expected_origin = f"http://127.0.0.1:{synthetic.server_port}"
+        if model_request.get("state") != "response_received":
+            raise AssertionError("export did not record the synthetic HTTP response")
+        if model_request.get("transport") != "http" or model_request.get("http_statuses") != [200]:
+            raise AssertionError("export lost HTTP transport/status facts")
+        if model_request.get("endpoint_origins") != [expected_origin]:
+            raise AssertionError("export endpoint origin was rewritten or leaked path")
+        if model_request.get("provider_identity") != "unknown":
+            raise AssertionError("export claimed an unverified provider identity")
         manifest.append(
             {
                 "file": export.name,
@@ -373,6 +383,9 @@ def main() -> None:
                 "run_id": run_id,
                 "model_review": sorted(review),
                 "adopted_generate_run_id": runs["generate"],
+                "model_request_state": model_request.get("state"),
+                "model_request_http_statuses": model_request.get("http_statuses"),
+                "model_request_endpoint_origins": model_request.get("endpoint_origins"),
             }
         )
         report = {
@@ -386,10 +399,14 @@ def main() -> None:
             "local_ai_status": local_status,
             "model_review_capabilities": sorted(review),
             "adopted_generate_run_id": runs["generate"],
+            "model_request_state": model_request.get("state"),
+            "model_request_provider_identity": model_request.get("provider_identity"),
+            "model_request_endpoint_origins": model_request.get("endpoint_origins"),
+            "model_request_http_statuses": model_request.get("http_statuses"),
             "files": manifest,
             "synthetic_model_sent": True,
             "synthetic_model_calls": SyntheticModel.calls,
-            "real_model_sent": False,
+            "synthetic_ci_real_provider_sent": False,
             "identity_authenticated": False,
             "receipt_tamper_proof": False,
             "screen_reader_tested": False,

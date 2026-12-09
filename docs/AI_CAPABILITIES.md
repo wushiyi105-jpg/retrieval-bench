@@ -12,7 +12,7 @@
 4. 用户确认：`POST /app/ai/pending/{id}/confirm`，校验记录快照、版本、配置代际、Key 指纹和发送摘要后才调用模型。
 5. 输出校验：`app/ai.py:parse_output` 拒绝空判断、空解释、空标题/正文、空建议或无 qid 建议；观察只接受已登记工具。
 6. 显式采纳：`POST /app/ai/runs/{id}/adopt` 调 `Store.adopt_model_output`，在同一事务内重核记录版本和 run 归属，写入 `record.result.model_review`。
-7. 导出：`/app/runs/{id}/export` 包含记录、全部 AI run、模型复核包和边界声明。
+7. 导出：`/app/runs/{id}/export` 包含记录、全部 AI run、模型复核包、边界声明，以及从持久 run/pending 派生的模型请求收发事实。
 
 ## 模型输入与输出
 

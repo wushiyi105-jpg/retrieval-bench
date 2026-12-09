@@ -5,7 +5,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from . import __version__, ai, domain
+from . import __version__, ai, domain, provenance
 from .store import Store
 
 
@@ -72,7 +72,12 @@ def main(argv: list[str] | None = None) -> None:
             "version": domain.VERSION,
             "record": item,
             "runs": store.list_runs(item["id"]),
-            "boundary": {"identity_authenticated": False, "real_model_sent": False},
+            "boundary": {
+                "identity_authenticated": False,
+                "model_request": provenance.summarize(
+                    store.list_runs(item["id"]), store.list_pending_history(item["id"])
+                ),
+            },
         }
         text = json.dumps(data, ensure_ascii=False, indent=2)
         if args.out:

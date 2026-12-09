@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from . import migrations, security
+from . import migrations, provenance, security
 
 DEFAULT_SETTINGS = {
     "mode": "local",
@@ -629,7 +629,9 @@ class Store:
         input_tokens: int,
         output_tokens: int,
         input_data: dict[str, Any] | None = None,
+        facts: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        fact = provenance.normalize(facts)
         conn = self._conn()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -646,8 +648,9 @@ class Store:
             run_id = uuid.uuid4().hex[:12]
             conn.execute(
                 "INSERT INTO ai_runs (id, record_id, capability, input, output, provider, model, "
-                "latency_ms, input_tokens, output_tokens, created_at) "
-                "VALUES (?, ?, ?, ?, ?, 'byok', ?, ?, ?, ?, ?)",
+                "latency_ms, input_tokens, output_tokens, created_at, transport, request_sent, "
+                "response_received, http_status, endpoint_origin, response_at) "
+                "VALUES (?, ?, ?, ?, ?, 'byok', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     run_id,
                     claimed["record_id"],
@@ -659,12 +662,30 @@ class Store:
                     max(0, input_tokens),
                     max(0, output_tokens),
                     _now(),
+                    fact["transport"],
+                    fact["request_sent"],
+                    fact["response_received"],
+                    fact["http_status"],
+                    fact["endpoint_origin"],
+                    fact["response_at"],
                 ),
             )
             cursor = conn.execute(
-                "UPDATE ai_pending SET status='completed', finished_at=?, claim_token='', run_id=? "
+                "UPDATE ai_pending SET status='completed', finished_at=?, claim_token='', run_id=?, "
+                "transport=?, request_sent=?, response_received=?, http_status=?, endpoint_origin=?, response_at=? "
                 "WHERE id=? AND status='running' AND claim_token=?",
-                (_now(), run_id, claimed["id"], claimed["claim_token"]),
+                (
+                    _now(),
+                    run_id,
+                    fact["transport"],
+                    fact["request_sent"],
+                    fact["response_received"],
+                    fact["http_status"],
+                    fact["endpoint_origin"],
+                    fact["response_at"],
+                    claimed["id"],
+                    claimed["claim_token"],
+                ),
             )
             if cursor.rowcount != 1:
                 raise ValueError("模型请求已被取消或重复确认，结果未写入")
@@ -689,10 +710,12 @@ class Store:
         next_send_digest: str,
         next_step: int,
         next_tool_history: list[dict[str, Any]],
+        facts: dict[str, Any] | None = None,
         ttl_seconds: int = 600,
     ) -> dict[str, Any]:
         """Commit an intermediate observation step and its next confirmation together."""
         next_id = uuid.uuid4().hex[:12]
+        fact = provenance.normalize(facts)
         conn = self._conn()
         try:
             conn.execute("BEGIN IMMEDIATE")
@@ -718,9 +741,21 @@ class Store:
                 ttl_seconds=ttl_seconds,
             )
             cursor = conn.execute(
-                "UPDATE ai_pending SET status='completed', finished_at=?, claim_token='', next_pending_id=? "
+                "UPDATE ai_pending SET status='completed', finished_at=?, claim_token='', next_pending_id=?, "
+                "transport=?, request_sent=?, response_received=?, http_status=?, endpoint_origin=?, response_at=? "
                 "WHERE id=? AND status='running' AND claim_token=?",
-                (_now(), next_id, claimed["id"], claimed["claim_token"]),
+                (
+                    _now(),
+                    next_id,
+                    fact["transport"],
+                    fact["request_sent"],
+                    fact["response_received"],
+                    fact["http_status"],
+                    fact["endpoint_origin"],
+                    fact["response_at"],
+                    claimed["id"],
+                    claimed["claim_token"],
+                ),
             )
             if cursor.rowcount != 1:
                 raise ValueError("模型请求已被取消或重复确认，下一步未创建")
@@ -770,18 +805,50 @@ class Store:
                 return {"kind": "run", "run": run}
             raise ValueError("已完成的确认没有持久恢复链接")
 
-    def fail_pending(self, rid: str, error: str, token: str = "") -> None:
+    def fail_pending(
+        self,
+        rid: str,
+        error: str,
+        token: str = "",
+        *,
+        facts: dict[str, Any] | None = None,
+    ) -> None:
+        fact = provenance.normalize(facts)
         with self._db() as conn:
             if token:
                 conn.execute(
-                    "UPDATE ai_pending SET status='failed', error=?, finished_at=?, claim_token='' "
+                    "UPDATE ai_pending SET status='failed', error=?, finished_at=?, claim_token='', "
+                    "transport=?, request_sent=?, response_received=?, http_status=?, endpoint_origin=?, response_at=? "
                     "WHERE id=? AND status='running' AND claim_token=?",
-                    (error[:1000], _now(), rid, token),
+                    (
+                        error[:1000],
+                        _now(),
+                        fact["transport"],
+                        fact["request_sent"],
+                        fact["response_received"],
+                        fact["http_status"],
+                        fact["endpoint_origin"],
+                        fact["response_at"],
+                        rid,
+                        token,
+                    ),
                 )
             else:
                 conn.execute(
-                    "UPDATE ai_pending SET status='failed', error=?, finished_at=? WHERE id=?",
-                    (error[:1000], _now(), rid),
+                    "UPDATE ai_pending SET status='failed', error=?, finished_at=?, "
+                    "transport=?, request_sent=?, response_received=?, http_status=?, endpoint_origin=?, response_at=? "
+                    "WHERE id=?",
+                    (
+                        error[:1000],
+                        _now(),
+                        fact["transport"],
+                        fact["request_sent"],
+                        fact["response_received"],
+                        fact["http_status"],
+                        fact["endpoint_origin"],
+                        fact["response_at"],
+                        rid,
+                    ),
                 )
             conn.commit()
 
@@ -804,6 +871,16 @@ class Store:
             ).fetchall()
         return [item for row in rows if (item := self.get_pending(row["id"], record_id))]
 
+    def list_pending_history(self, record_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        """Return attempted requests, including failed/complete steps, for provenance export."""
+        with self._db() as conn:
+            rows = conn.execute(
+                "SELECT id FROM ai_pending WHERE record_id = ? AND attempted_at IS NOT NULL "
+                "ORDER BY created_at DESC LIMIT ?",
+                (record_id, max(1, min(limit, 200))),
+            ).fetchall()
+        return [item for row in rows if (item := self.get_pending(row["id"], record_id))]
+
     # ---- AI runs ---------------------------------------------------------
     def save_run(
         self,
@@ -817,13 +894,16 @@ class Store:
         latency_ms: int = 0,
         input_tokens: int = 0,
         output_tokens: int = 0,
+        facts: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         rid = uuid.uuid4().hex[:12]
+        fact = provenance.normalize(facts)
         with self._db() as conn:
             conn.execute(
                 "INSERT INTO ai_runs (id, record_id, capability, input, output, provider, model, "
-                "latency_ms, input_tokens, output_tokens, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "latency_ms, input_tokens, output_tokens, created_at, transport, request_sent, "
+                "response_received, http_status, endpoint_origin, response_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     rid,
                     record_id,
@@ -836,20 +916,32 @@ class Store:
                     max(0, input_tokens),
                     max(0, output_tokens),
                     _now(),
+                    fact["transport"],
+                    fact["request_sent"],
+                    fact["response_received"],
+                    fact["http_status"],
+                    fact["endpoint_origin"],
+                    fact["response_at"],
                 ),
             )
             conn.commit()
         return self.get_run(rid)
+
+    def _run_from_row(self, row: sqlite3.Row) -> dict[str, Any]:
+        data = dict(row)
+        data["input"] = json.loads(data["input"])
+        data["output"] = json.loads(data["output"])
+        request = data["input"].get("request") if isinstance(data["input"], dict) else None
+        if isinstance(request, dict) and request.get("endpoint"):
+            request["endpoint"] = provenance.endpoint_origin(str(request["endpoint"]))
+        return data
 
     def get_run(self, rid: str) -> dict[str, Any] | None:
         with self._db() as conn:
             row = conn.execute("SELECT * FROM ai_runs WHERE id = ?", (rid,)).fetchone()
         if not row:
             return None
-        data = dict(row)
-        data["input"] = json.loads(data["input"])
-        data["output"] = json.loads(data["output"])
-        return data
+        return self._run_from_row(row)
 
     def list_runs(self, record_id: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
         with self._db() as conn:
@@ -863,13 +955,7 @@ class Store:
                     "SELECT * FROM ai_runs ORDER BY created_at DESC LIMIT ?",
                     (max(1, min(limit, 200)),),
                 ).fetchall()
-        result = []
-        for row in rows:
-            data = dict(row)
-            data["input"] = json.loads(data["input"])
-            data["output"] = json.loads(data["output"])
-            result.append(data)
-        return result
+        return [self._run_from_row(row) for row in rows]
 
     def run_counts(self) -> dict[str, int]:
         with self._db() as conn:

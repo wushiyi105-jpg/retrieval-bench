@@ -3,7 +3,8 @@
 ## 分层
 
 - `domain.py`：无 I/O 的检索评测规则。输入校验、指标、状态、检查项、工具注册表、快照与 digest。
-- `store.py`：SQLite 持久化。记录、设置、AI 运行、待确认、原子 claim、版本条件更新。
+- `store.py`：SQLite 持久化。记录、设置、AI 运行、待确认、原子 claim、版本条件更新、收发事实。
+- `provenance.py`：把 run/pending 的 HTTP 收发事实归一化为导出摘要，端点只保留 `scheme://host[:port]`。
 - `ports.py` / `adapters.py`：存储与模型网关端口，SQLite/HTTP 适配器。
 - `use_cases.py`：创建、调优、保存备注，供 HTTP 与后续入口复用。
 - `ai.py`：能力编排。`local` 只保留指标，四项 AI 能力明确不可用；BYOK 先生成 pending，确认后才调用模型。
@@ -19,7 +20,7 @@
 3. `claim_pending` 在 `BEGIN IMMEDIATE` 中校验：pending 状态/过期、记录快照、记录版本、配置代际、Key 指纹、request/config/send digest、端点/模型/输出上限/超时、每日预算。
 4. 状态从 `pending` 条件更新为 `running`，生成不可预测的 claim token。
 5. 模型返回后，`_assert_claim_current` 再校验 claim token、配置摘要、记录版本。
-6. 成功写 `ai_runs`，pending 置 `completed`；失败只对仍属于本次 claim 的 running 行写 `failed`；被替代写 `superseded`。
+6. 成功写 `ai_runs`，pending 置 `completed`；失败只对仍属于本次 claim 的 running 行写 `failed`；被替代写 `superseded`。HTTP 成功响应、HTTP 错误、响应后解析失败都持久化状态与端点 origin；超时/连接中断保持 `unknown`。
 
 ## 正式模型复核包
 
@@ -28,7 +29,7 @@
 - `record.result.model_review[capability]`：run ID、模型、时间和完整输出；
 - `record.result.stage = model_reviewed`、摘要和 `snapshot` 摘要变化。
 
-空标题、空正文、空建议、全空判断、无工具步骤的观察，以及 local run 都不能采纳。导出 JSON 同时包含记录、全部 AI run 和模型复核包。
+空标题、空正文、空建议、全空判断、无工具步骤的观察，以及 local run 都不能采纳。导出 JSON 同时包含记录、全部 AI run、模型复核包，以及从持久 run/pending 派生的 `boundary.model_request`：无请求、已收到 HTTP 响应、请求已发但响应未确认、无法确定。端点 origin 不含 userinfo/path/query，提供方身份固定 `unknown`，改当前设置不会重写历史。
 
 ## 观察循环
 

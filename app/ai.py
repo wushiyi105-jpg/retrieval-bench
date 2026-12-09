@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from . import domain, model
+from . import domain, model, provenance
 from .ports import ModelGatewayPort
 
 
@@ -235,6 +235,7 @@ def confirm(
         send_digest=domain.digest(pending["messages"]),
         record_version=pending["record_version"],
     )
+    result = None
     try:
         request = claimed["request_json"]
         if gateway is None:
@@ -256,9 +257,13 @@ def confirm(
                 timeout=float(request["timeout"]),
             )
         output = parse_output(claimed["capability"], result.content)
+        fact = provenance.from_model_result(result)
         input_data = {
             "payload": claimed["payload"],
-            "request": request,
+            "request": {
+                **request,
+                "endpoint": provenance.endpoint_origin(str(request.get("endpoint") or "")),
+            },
             "step": int(claimed["step"]),
             "tool_history": claimed["tool_history"],
         }
@@ -271,6 +276,7 @@ def confirm(
                 input_tokens=result.input_tokens,
                 output_tokens=result.output_tokens,
                 input_data=input_data,
+                facts=fact,
             )
             return {"kind": "run", "run": run}
         tool = output["action"]
@@ -293,6 +299,7 @@ def confirm(
                 input_tokens=result.input_tokens,
                 output_tokens=result.output_tokens,
                 input_data=input_data,
+                facts=fact,
             )
             return {"kind": "run", "run": run}
         if len(history) >= 4:
@@ -311,11 +318,15 @@ def confirm(
             next_send_digest=domain.digest(messages),
             next_step=int(claimed["step"]) + 1,
             next_tool_history=history,
+            facts=fact,
         )
         return {"kind": "pending", "pending": next_pending, "step": int(claimed["step"]) + 1, "tool": tool}
     except Exception as exc:
+        facts = getattr(exc, "facts", None)
+        if not facts and result is not None:
+            facts = provenance.from_model_result(result)
         try:
-            store.fail_pending(pending_id, str(exc), claimed["claim_token"])
+            store.fail_pending(pending_id, str(exc), claimed["claim_token"], facts=facts)
         except Exception:
             pass
         if isinstance(exc, (AIError, ValueError)):

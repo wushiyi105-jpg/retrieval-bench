@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlparse
 
-from . import ai, domain, ui
+from . import ai, domain, provenance, ui
 from .store import Store
 from .use_cases import RunUseCase
 
@@ -29,7 +29,7 @@ def _msg_location(path: str, message: str) -> str:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "RetrievalBench/0.3.2"
+    server_version = "RetrievalBench/0.3.3"
 
     def _send(self, code: int, content_type: str, body: str, headers: dict[str, str] | None = None) -> None:
         data = body.encode("utf-8")
@@ -113,7 +113,9 @@ class Handler(BaseHTTPRequestHandler):
                     "receipt_tamper_proof": False,
                     "screen_reader_tested": False,
                     "wcag_full_audit": False,
-                    "real_model_sent": False,
+                    "model_request": provenance.summarize(
+                        store.list_runs(item["id"]), store.list_pending_history(item["id"])
+                    ),
                     "model_reviewed": bool((item.get("result") or {}).get("model_review")),
                 },
             }
