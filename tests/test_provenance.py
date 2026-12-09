@@ -5,9 +5,9 @@ import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlencode
 
-from app import domain, provenance, server
+from app import provenance, server
 from app.store import Store
 from app.use_cases import RunUseCase
 
